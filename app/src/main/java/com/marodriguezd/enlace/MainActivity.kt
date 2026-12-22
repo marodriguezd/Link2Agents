@@ -81,11 +81,21 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             EnlaceTheme {
-                MainScreen(
-                    batteryExempt = batteryExempt,
-                    shizukuReady = shizukuReady,
-                    accessibilityReady = accessibilityReady,
-                )
+                // La pantalla pinta su fondo y su color de contenido
+                // con una Surface raíz: sin ella, la cabecera caía al
+                // fondo de ventana del tema XML (#303030) con el
+                // color de contenido por defecto (negro) — cazado en
+                // la captura del A059 al instalar la piel, 22 dic.
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    MainScreen(
+                        batteryExempt = batteryExempt,
+                        shizukuReady = shizukuReady,
+                        accessibilityReady = accessibilityReady,
+                    )
+                }
             }
         }
     }
