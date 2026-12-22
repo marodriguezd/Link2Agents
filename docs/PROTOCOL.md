@@ -184,6 +184,44 @@ el servicio es deliberadamente tonto (ejecuta el argv y devuelve el
 resultado en JSON) y toda la validación vive en el `Executor` de la
 app. La presencia incluye desde esta pieza `shizukuGranted`.*
 
+## Cola de comandos, conjuntos y sincronización (piel TS, P2)
+
+El diseño de la capa de comandos (`docs/diseno-piel-ts.md`) fija la
+semántica: **todo comando se encola en el dispositivo** y se ejecuta
+desde su cola FIFO de un hilo; el canal entrega y recoge, no
+sostiene la ejecución.
+
+- **Id por comando**: la trama `order` puede llevar `cmd` (uuid del
+  cliente); sin él, la app genera uno. Es el nombre del comando en
+  la cola y en el registro.
+- **Acuse**: al aceptarse en la cola, la app responde
+  `{"type":"ack","id","cmd"}`. El resultado llega después como la
+  trama `result` de siempre, con `cmd` incluido — si la sesión sigue
+  viva; si no, queda en el registro y se recoge por sincronización.
+- **Deduplicación**: reenviar un `cmd` ya ejecutado devuelve su
+  resultado registrado con `"deduped":true`, sin re-ejecutar;
+  reenviar uno en cola devuelve su `ack`. La deduplicación vive en
+  el historial persistente (ventana: los últimos 500 asientos).
+- **Conjuntos**: `{"type":"batch","batch":<id>,"ops":[{"cmd"?,"op",
+  "args"}]}`. La app valida el conjunto **entero** contra los
+  raíles estáticos (lista cerrada y argumentos; las puertas de
+  estado — Shizuku, accesibilidad — se resuelven al ejecutar y se
+  registran por comando): si una operación falla la validación, el
+  conjunto se rechaza entero (`batch_ack` con `accepted:false`) y no
+  se ejecuta nada. Aceptado (`batch_ack`, `accepted:true`,
+  `count`), cada comando entra en la misma cola con su `batch`
+  registrado y se ejecuta aunque la sesión caiga.
+- **Estado de un conjunto**: `{"type":"batch_status","batch":<id>}`
+  → `{"type":"batch_status","batch","done","ops":[{"cmd","op",
+  "status": "queued"|"done","ok","detail"}]}`.
+- **Sincronización**: cada asiento del historial lleva `seq`
+  creciente. `{"type":"sync_history","sinceSeq":<n>}` →
+  `{"type":"history_sync","entries":[…],"lastSeq":<m>}` con los
+  asientos posteriores a `n`: tras reconectar, el cliente recoge
+  exactamente lo que se perdió.
+- La presencia incluye `queueDepth`: cuántos comandos aguardan en
+  la cola (aceptados sin asiento final).
+
 ## Subida de APKs (pieza 2 de F2)
 
 Para que «instalar» no dependa de que el APK ya esté en el teléfono

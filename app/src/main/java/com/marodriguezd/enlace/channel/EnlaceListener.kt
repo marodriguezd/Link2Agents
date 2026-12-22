@@ -27,6 +27,9 @@ class EnlaceListener(
     private val onOrder: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onUpload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onDownload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
+    private val onBatch: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
+    private val onBatchStatus: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
+    private val onSyncHistory: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onSessionClosed: (Session) -> Unit = {},
 ) {
 
@@ -145,6 +148,10 @@ class EnlaceListener(
                     frame?.let { onUpload(session, it) }
                 // F2 piece 3: downloads (screenshot images) are pulled.
                 "download_start" -> frame?.let { onDownload(session, it) }
+                // Piel TS (P2): batches, their status, history sync.
+                "batch" -> frame?.let { onBatch(session, it) }
+                "batch_status" -> frame?.let { onBatchStatus(session, it) }
+                "sync_history" -> frame?.let { onSyncHistory(session, it) }
                 else -> onEvent(
                     "Mensaje de ${session.counterpart}: ${text.take(120)}",
                 )

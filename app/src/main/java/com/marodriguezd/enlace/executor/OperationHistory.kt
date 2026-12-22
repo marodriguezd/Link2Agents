@@ -10,6 +10,14 @@ import org.json.JSONObject
  * that asked for it, so what Astel did on the phone can always be
  * audited on the phone itself. Capped at [MAX_ENTRIES]; pure
  * `java.io` + org.json so it is unit-testable on the JVM.
+ *
+ * Since the command-queue design (piel TS, P2), this file is also the
+ * channel's **ledger**: every entry carries a monotonic [Entry.seq],
+ * the client-assigned command id ([Entry.cmd]) and its batch
+ * ([Entry.batch]). A command appears first with status `accepted`
+ * (queued) and again with status `final` when it executes — the
+ * ledger folds both into one state, which is what makes dedupe and
+ * `sync_history` possible after a reconnect.
  */
 class OperationHistory(private val file: File) {
 
@@ -20,6 +28,10 @@ class OperationHistory(private val file: File) {
         val summary: String,
         val ok: Boolean,
         val detail: String,
+        val seq: Long = 0,
+        val cmd: String = "",
+        val batch: String = "",
+        val status: String = STATUS_FINAL,
     ) {
         fun toJson(): String {
             val json = JSONObject()
@@ -29,6 +41,10 @@ class OperationHistory(private val file: File) {
             json.put("summary", summary)
             json.put("ok", ok)
             json.put("detail", detail)
+            json.put("seq", seq)
+            if (cmd.isNotEmpty()) json.put("cmd", cmd)
+            if (batch.isNotEmpty()) json.put("batch", batch)
+            json.put("status", status)
             return json.toString()
         }
 
@@ -42,16 +58,27 @@ class OperationHistory(private val file: File) {
                     summary = json.optString("summary"),
                     ok = json.getBoolean("ok"),
                     detail = json.optString("detail"),
+                    seq = json.optLong("seq"),
+                    cmd = json.optString("cmd"),
+                    batch = json.optString("batch"),
+                    status = json.optString("status", STATUS_FINAL),
                 )
             }.getOrNull()
         }
     }
 
+    /** Appends the entry, stamping its [Entry.seq] when unset. */
     @Synchronized
     fun record(entry: Entry) {
-        val entries = (load() + entry).takeLast(MAX_ENTRIES)
+        val entries = load()
+        val stamped = if (entry.seq > 0) {
+            entry
+        } else {
+            entry.copy(seq = (entries.maxOfOrNull { it.seq } ?: 0) + 1)
+        }
+        val kept = (entries + stamped).takeLast(MAX_ENTRIES)
         file.parentFile?.mkdirs()
-        file.writeText(entries.joinToString("\n") { it.toJson() } + "\n")
+        file.writeText(kept.joinToString("\n") { it.toJson() } + "\n")
     }
 
     /** All entries, oldest first. Corrupt lines are skipped, never fatal. */
@@ -62,7 +89,9 @@ class OperationHistory(private val file: File) {
     }
 
     companion object {
-        const val MAX_ENTRIES = 200
+        const val MAX_ENTRIES = 500
         const val FILE_NAME = "operation_history.jsonl"
+        const val STATUS_ACCEPTED = "accepted"
+        const val STATUS_FINAL = "final"
     }
 }

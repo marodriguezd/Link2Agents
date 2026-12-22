@@ -25,6 +25,7 @@ object Presence {
         deviceModel: String,
         appVersion: String,
         timestampEpochMs: Long,
+        queueDepth: Int = 0,
     ): String {
         val json = JSONObject()
         json.put("type", "presence")
@@ -42,6 +43,7 @@ object Presence {
             json.put("shizukuPackage", snapshot.shizukuPackage)
         }
         json.put("shizukuGranted", snapshot.shizukuGranted)
+        json.put("queueDepth", queueDepth)
         return json.toString()
     }
 }

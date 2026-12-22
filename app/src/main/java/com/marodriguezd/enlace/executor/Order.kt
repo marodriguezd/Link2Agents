@@ -33,6 +33,10 @@ data class OrderResult(
     val ok: Boolean,
     val detail: String,
     val output: String = "",
+    /** The command id (queue design, P2), echoed so clients correlate by it. */
+    val cmd: String = "",
+    /** True when this result was replayed from the ledger, not executed. */
+    val deduped: Boolean = false,
 ) {
     fun toJson(): String {
         val json = JSONObject()
@@ -41,6 +45,8 @@ data class OrderResult(
         json.put("ok", ok)
         json.put("detail", detail)
         if (output.isNotEmpty()) json.put("output", output)
+        if (cmd.isNotEmpty()) json.put("cmd", cmd)
+        if (deduped) json.put("deduped", true)
         return json.toString()
     }
 }

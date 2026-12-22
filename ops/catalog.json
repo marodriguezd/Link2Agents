@@ -1,1 +1,217 @@
-{"description":"Catálogo de operaciones de Enlace: la fuente única de verdad de la lista cerrada (diseño de la piel TS, PR #23). El ejecutor Kotlin, el cliente Python y el SDK TypeScript deben coincidir con este fichero; scripts/check-catalog.py lo verifica y el guantelete falla si hay deriva. Los raíles aquí descritos son los que el ejecutor aplica: este catálogo los documenta, no los sustituye.","fleetPrefix":"com.marodriguezd.","frames":{"ack":"{type:ack, cmd} — el comando está aceptado en la cola del dispositivo.","batch":"Conjunto: {type, batch, ops:[{cmd?, op, args}]}. Validación entera o rechazo entero (batch_ack).","batch_ack":"{type, batch, accepted, count?, detail?}.","batch_status":"Consulta: {type, batch} → {type:batch_status, batch, ops:[{cmd, op, status, ok, detail}], done}.","download":"download_start/download_chunk/download_finish: recogida de resultados tipo download (capturas).","order":"Una operación: {type, id, cmd?, op, args}. cmd es el id único del comando (uuid del cliente); sin cmd, la app genera uno. Respuesta: ack al encolar y order_result al ejecutar.","sync_history":"Sincronización: {type, sinceSeq} → {type:history_sync, entries:[...]} con los asientos de seq mayor.","upload":"upload_start/upload_chunk/upload_finish: transferencia de sesión (F5), no entra en la cola."},"ops":[{"args":{},"gate":"none","name":"ping","result":"text"},{"args":{"package":{"pattern":"package","required":true,"type":"string"}},"gate":"shizuku","name":"launch_app","result":"text"},{"args":{"package":{"fleet":true,"pattern":"package","required":true,"type":"string"},"permission":{"pattern":"permission","required":true,"type":"string"}},"gate":"shizuku","name":"grant_permission","result":"text"},{"args":{"package":{"fleet":true,"pattern":"package","required":true,"type":"string"},"permission":{"pattern":"permission","required":true,"type":"string"}},"gate":"shizuku","name":"revoke_permission","result":"text"},{"args":{"package":{"fleet":true,"neverOwn":true,"pattern":"package","required":true,"type":"string"}},"gate":"shizuku","name":"uninstall","result":"text"},{"args":{"path":{"allowedDirsOnly":true,"noDotDot":true,"required":true,"suffix":".apk","type":"string"}},"gate":"shizuku","name":"install_from_path","result":"text"},{"args":{"name":{"enum":["device_info","fleet_packages","battery","storage"],"required":true,"type":"string"}},"gate":"shizuku","name":"shell","result":"text"},{"args":{},"gate":"accessibility","name":"screen_tree","result":"text"},{"args":{"x":{"max":20000,"min":0,"required":true,"type":"int"},"y":{"max":20000,"min":0,"required":true,"type":"int"}},"gate":"accessibility","name":"tap","result":"text"},{"args":{"durationMs":{"max":5000,"min":50,"required":false,"type":"int"},"x1":{"max":20000,"min":0,"required":true,"type":"int"},"x2":{"max":20000,"min":0,"required":true,"type":"int"},"y1":{"max":20000,"min":0,"required":true,"type":"int"},"y2":{"max":20000,"min":0,"required":true,"type":"int"}},"gate":"accessibility","name":"swipe","result":"text"},{"args":{"text":{"maxLength":500,"minLength":1,"neverPasswordField":true,"required":true,"type":"string"}},"gate":"accessibility","name":"type_text","result":"text"},{"args":{"key":{"enum":["back","home","recents"],"required":true,"type":"string"}},"gate":"accessibility","name":"press_key","result":"text"},{"args":{},"gate":"accessibility","name":"screenshot","result":"download"}],"ownPackage":"com.marodriguezd.enlace","packagePattern":"^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$","permissionPattern":"^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$","version":1}
+{
+ "description": "Catálogo de operaciones de Enlace: la fuente única de verdad de la lista cerrada (diseño de la piel TS, PR #23). El ejecutor Kotlin, el cliente Python y el SDK TypeScript deben coincidir con este fichero; scripts/check-catalog.py lo verifica y el guantelete falla si hay deriva. Los raíles aquí descritos son los que el ejecutor aplica: este catálogo los documenta, no los sustituye.",
+ "fleetPrefix": "com.marodriguezd.",
+ "frames": {
+  "ack": "{type:ack, cmd} — el comando está aceptado en la cola del dispositivo.",
+  "batch": "Conjunto: {type, batch, ops:[{cmd?, op, args}]}. Validación entera o rechazo entero (batch_ack).",
+  "batch_ack": "{type, batch, accepted, count?, detail?}.",
+  "batch_status": "Consulta: {type, batch} → {type:batch_status, batch, ops:[{cmd, op, status, ok, detail}], done}.",
+  "download": "download_start/download_chunk/download_finish: recogida de resultados tipo download (capturas).",
+  "order": "Una operación: {type, id, cmd?, op, args}. cmd es el id único del comando (uuid del cliente); sin cmd, la app genera uno. Respuesta: ack al encolar y order_result al ejecutar.",
+  "sync_history": "Sincronización: {type, sinceSeq} → {type:history_sync, entries:[...]} con los asientos de seq mayor.",
+  "upload": "upload_start/upload_chunk/upload_finish: transferencia de sesión (F5), no entra en la cola."
+ },
+ "ops": [
+  {
+   "args": {},
+   "gate": "none",
+   "name": "ping",
+   "result": "text"
+  },
+  {
+   "args": {
+    "package": {
+     "pattern": "package",
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "shizuku",
+   "name": "launch_app",
+   "result": "text"
+  },
+  {
+   "args": {
+    "package": {
+     "fleet": true,
+     "pattern": "package",
+     "required": true,
+     "type": "string"
+    },
+    "permission": {
+     "pattern": "permission",
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "shizuku",
+   "name": "grant_permission",
+   "result": "text"
+  },
+  {
+   "args": {
+    "package": {
+     "fleet": true,
+     "pattern": "package",
+     "required": true,
+     "type": "string"
+    },
+    "permission": {
+     "pattern": "permission",
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "shizuku",
+   "name": "revoke_permission",
+   "result": "text"
+  },
+  {
+   "args": {
+    "package": {
+     "fleet": true,
+     "neverOwn": true,
+     "pattern": "package",
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "shizuku",
+   "name": "uninstall",
+   "result": "text"
+  },
+  {
+   "args": {
+    "path": {
+     "allowedDirsOnly": true,
+     "noDotDot": true,
+     "required": true,
+     "suffix": ".apk",
+     "type": "string"
+    }
+   },
+   "gate": "shizuku",
+   "name": "install_from_path",
+   "result": "text"
+  },
+  {
+   "args": {
+    "command": {
+     "type": "string",
+     "required": true,
+     "enum": [
+      "device_info",
+      "fleet_packages",
+      "battery",
+      "storage"
+     ]
+    }
+   },
+   "gate": "shizuku",
+   "name": "shell",
+   "result": "text"
+  },
+  {
+   "args": {},
+   "gate": "accessibility",
+   "name": "screen_tree",
+   "result": "text"
+  },
+  {
+   "args": {
+    "x": {
+     "max": 20000,
+     "min": 0,
+     "required": true,
+     "type": "int"
+    },
+    "y": {
+     "max": 20000,
+     "min": 0,
+     "required": true,
+     "type": "int"
+    }
+   },
+   "gate": "accessibility",
+   "name": "tap",
+   "result": "text"
+  },
+  {
+   "args": {
+    "durationMs": {
+     "max": 5000,
+     "min": 50,
+     "required": false,
+     "type": "int"
+    },
+    "x1": {
+     "max": 20000,
+     "min": 0,
+     "required": true,
+     "type": "int"
+    },
+    "x2": {
+     "max": 20000,
+     "min": 0,
+     "required": true,
+     "type": "int"
+    },
+    "y1": {
+     "max": 20000,
+     "min": 0,
+     "required": true,
+     "type": "int"
+    },
+    "y2": {
+     "max": 20000,
+     "min": 0,
+     "required": true,
+     "type": "int"
+    }
+   },
+   "gate": "accessibility",
+   "name": "swipe",
+   "result": "text"
+  },
+  {
+   "args": {
+    "text": {
+     "maxLength": 500,
+     "minLength": 1,
+     "neverPasswordField": true,
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "accessibility",
+   "name": "type_text",
+   "result": "text"
+  },
+  {
+   "args": {
+    "key": {
+     "enum": [
+      "back",
+      "home",
+      "recents"
+     ],
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "accessibility",
+   "name": "press_key",
+   "result": "text"
+  },
+  {
+   "args": {},
+   "gate": "accessibility",
+   "name": "screenshot",
+   "result": "download"
+  }
+ ],
+ "ownPackage": "com.marodriguezd.enlace",
+ "packagePattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+ "permissionPattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
+ "version": 1
+}
