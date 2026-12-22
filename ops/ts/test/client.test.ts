@@ -108,7 +108,22 @@ test("connect autentica, recibe presencia y la confirma con ack", async () => {
   const presences: unknown[] = [];
   const client = await connectClient({ onPresence: (f: unknown) => presences.push(f) });
   try {
-    await new Promise((r) => setTimeout(r, 50));
+    // Esperar a la condición, no un sueño fijo: con la máquina
+    // cargada (el guantelete en paralelo) 50 ms no bastaban para el
+    // viaje de ida y vuelta de auth + presencia + ack, y el test
+    // fallaba sin que nada estuviera roto (flake cazado el 22 dic
+    // 2026 durante la pieza del puente). Las aserciones no cambian.
+    const deadline = Date.now() + 2_000;
+    while (
+      Date.now() < deadline &&
+      !(
+        received.some((f) => f.type === "auth") &&
+        presences.length >= 1 &&
+        received.some((f) => f.type === "ack" && f.ts === 111)
+      )
+    ) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     const auth = received.find((f) => f.type === "auth");
     assert.equal(auth?.client, "Enlace TS");
     assert.equal(auth?.token, "token-falso");
