@@ -1,4 +1,4 @@
-"""Prueba de protocolo con un cliente falso (sin tocar el A059).
+"""Prueba de protocolo con un cliente falso (sin tocar el teléfono).
 
 Recorre la lista de la pieza: conexión y autenticación, token inválido
 rechazado, latido → ack, registro de presencia consultable, silencio
@@ -20,7 +20,7 @@ from enlace_server.app import EnlaceServer
 from enlace_server.config import Config
 
 TOKEN = "token-de-prueba"
-DEVICE = "Fake A059"
+DEVICE = "Fake Phone"
 
 
 @pytest.fixture()

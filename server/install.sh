@@ -20,12 +20,12 @@ if [ ! -f "$STATE_DIR/enlace-server.env" ]; then
     # los suyos en un sitio distinto.
     cat > "$STATE_DIR/enlace-server.env" <<EOF
 # Configuración del servidor de Enlace (ver server/README.md).
-# ENLACE_BIND: dirección de escucha. 127.0.0.1 = solo local: el
-# despliegue en la tailnet está aparcado porque el cliente Tailscale
-# de esta VM no acepta entrantes (decisión y detalle en el README).
-# Si la plataforma lo permite, aquí irá 100.64.0.20 (la dirección
-# tailnet de la VM; el backend es siempre el de Astel, nunca una
-# máquina de Miguel).
+# ENLACE_BIND: dirección de escucha del servidor de referencia (F1,
+# hoy en reserva: el canal vigente es el invertido, con la app como
+# servidor). 127.0.0.1 = solo local; en un host que acepte entrantes
+# por la tailnet iría aquí su dirección 100.64.0.0/10. El backend
+# vive donde vive el agente, nunca en una máquina del dueño del
+# teléfono.
 ENLACE_BIND=127.0.0.1
 ENLACE_PORT=8787
 ENLACE_TOKEN_FILE=$STATE_DIR/pairing-token
@@ -77,14 +77,17 @@ chmod 600 "$STATE_DIR/enlace-server.env"
 # F4: el cliente de presencia también es un servicio supervisado, para
 # que el canal esté levantado sin que nadie lo arranque a mano. Su
 # configuración vive en el mismo fichero de entorno (rutas absolutas);
-# la dirección del A059 se añade si aún no está.
+# la dirección del teléfono se añade si aún no está.
 if ! grep -q '^ENLACE_DEVICE_HOST=' "$STATE_DIR/enlace-server.env"; then
     cat >> "$STATE_DIR/enlace-server.env" <<EOF
 
 # F4 — cliente de presencia (enlace-client.service): la dirección
-# Tailscale del A059 y el token de la contraparte de Astel (creado en
+# Tailscale del teléfono y el token de la contraparte del agente (creado en
 # la app y copiado una vez a este fichero, 0600).
-ENLACE_DEVICE_HOST=100.64.0.10
+# SUSTITUIR: pon aquí la dirección Tailscale real de tu teléfono
+# (la verás en la app de Tailscale o en la pantalla de Enlace);
+# sin ella el cliente no puede marcar y lo dirá en el registro.
+ENLACE_DEVICE_HOST=
 ENLACE_CLIENT_TOKEN_FILE=$STATE_DIR/client-token
 EOF
 fi

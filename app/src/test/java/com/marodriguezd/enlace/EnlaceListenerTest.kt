@@ -22,7 +22,7 @@ class EnlaceListenerTest {
     private fun withListener(block: (EnlaceListener, Int, MutableList<String>) -> Unit) {
         val events = CopyOnWriteArrayList<String>()
         val listener = EnlaceListener(
-            counterpartTokens = { mapOf("VM de Astel" to token) },
+            counterpartTokens = { mapOf("VM del agente" to token) },
             onEvent = { events += it },
             onPresenceRequest = { it.send(presenceJson) },
         )
@@ -38,14 +38,14 @@ class EnlaceListenerTest {
         JSONObject()
             .put("type", "auth")
             .put("token", tokenValue)
-            .put("client", "Astel VM")
+            .put("client", "Agent VM")
             .toString()
 
     @Test
     fun `closing a session notifies onSessionClosed`() {
         val closed = CopyOnWriteArrayList<String?>()
         val listener = EnlaceListener(
-            counterpartTokens = { mapOf("VM de Astel" to token) },
+            counterpartTokens = { mapOf("VM del agente" to token) },
             onEvent = {},
             onPresenceRequest = { it.send(presenceJson) },
             onSessionClosed = { closed += it.counterpart },
@@ -60,7 +60,7 @@ class EnlaceListenerTest {
             while (closed.isEmpty() && System.currentTimeMillis() < deadline) {
                 Thread.sleep(50)
             }
-            assertEquals(listOf("VM de Astel"), closed.toList())
+            assertEquals(listOf("VM del agente"), closed.toList())
         } finally {
             listener.stop()
         }
@@ -117,8 +117,8 @@ class EnlaceListenerTest {
             val frame = client.readFrame()
             assertEquals(0x1, frame?.opcode)
             assertEquals("presence", JSONObject(frame!!.text).getString("type"))
-            assertEquals(listOf("VM de Astel"), listener.connectedCounterparts())
-            assertTrue(events.any { it.contains("Contraparte conectada: VM de Astel") })
+            assertEquals(listOf("VM del agente"), listener.connectedCounterparts())
+            assertTrue(events.any { it.contains("Contraparte conectada: VM del agente") })
             client.close()
         }
     }

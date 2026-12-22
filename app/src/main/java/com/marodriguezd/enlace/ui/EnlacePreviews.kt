@@ -40,7 +40,7 @@ private fun SampleScreen(dark: Boolean) {
             Text("Enlace", style = MaterialTheme.typography.headlineMedium)
             Text(
                 "El endpoint del canal vive en este teléfono: Enlace escucha " +
-                    "solo en su dirección Tailscale y Astel se conecta desde su VM.",
+                    "solo en su dirección Tailscale y El agente se conecta desde su VM.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -55,7 +55,7 @@ private fun SampleScreen(dark: Boolean) {
                 }
             }
             OutlinedTextField(
-                value = "VM de Astel",
+                value = "VM del agente",
                 onValueChange = {},
                 label = { Text("Nombre de la nueva contraparte") },
                 singleLine = true,

@@ -6,7 +6,7 @@ import android.view.accessibility.AccessibilityEvent
 /**
  * Enlace's accessibility service (F2 piece 3): the second screen path.
  * It only exists so [AccessibilityGateway] can read the screen tree,
- * dispatch gestures and take screenshots for the channel. Miguel
+ * dispatch gestures and take screenshots for the channel. The owner
  * enables it in system Accessibility settings — Android does not let
  * an app grant this to itself.
  */

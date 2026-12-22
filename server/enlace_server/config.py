@@ -1,7 +1,7 @@
 """Configuración del servidor por variables de entorno.
 
 Sin secretos en el repo: el token de emparejamiento vive en un fichero
-local (0600) fuera del repo, el mismo valor que Miguel introduce una vez
+local (0600) fuera del repo, el mismo valor que el dueño introduce una vez
 en la app. Ver README.md.
 """
 
@@ -49,7 +49,7 @@ def load_or_create_token(token_file: Path) -> str:
     """Lee el token de emparejamiento; si no existe, genera uno (0600).
 
     El valor nunca se registra en logs ni sale de esta máquina salvo que
-    Miguel lo copie a la app al emparejar.
+    el dueño lo copie a la app al emparejar.
     """
     if token_file.exists():
         token = token_file.read_text(encoding="utf-8").strip()

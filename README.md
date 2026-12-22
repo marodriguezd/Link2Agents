@@ -3,7 +3,7 @@
 Mini-app compañera de dispositivo para Astel, el asistente de Miguel.
 
 **Qué es:** una app Android nativa pequeña que vive en el Nothing Phone 3a (A059)
-de Miguel, se conecta *ella hacia fuera* con la VM de Astel por Tailscale y,
+de Miguel, se conecta *ella hacia fuera* con la VM del agente por Tailscale y,
 con los privilegios de Shizuku, ejecuta dentro del propio móvil las operaciones
 de las pasadas de dispositivo: instalar/desinstalar, lanzar apps, conceder
 permisos, shell y capturas.

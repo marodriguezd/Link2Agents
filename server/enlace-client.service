@@ -1,5 +1,5 @@
 [Unit]
-Description=Enlace client (F4) — el extremo de Astel del canal: presencia y viveza del A059
+Description=Enlace client (F4) — el extremo del agente del canal: presencia y viveza del teléfono
 After=network.target
 Wants=network.target
 

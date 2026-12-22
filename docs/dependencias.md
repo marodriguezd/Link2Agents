@@ -51,7 +51,7 @@ Para el ejecutor de F2 (pieza 1). Comprobación del 22 dic 2026:
   GPL-3.0 de Enlace.
 - **Sin vulnerabilidades conocidas** registradas para 13.1.5
   (Maven Central / mvnrepository: «Vulnerabilities: None»).
-- La concede el servidor Shizuku que Miguel ya usa (su fork con
+- La concede el servidor Shizuku en uso (un build con
   guardián); la librería es solo el cliente de ese servicio.
 
 ## Servidor/cliente Python (server/)

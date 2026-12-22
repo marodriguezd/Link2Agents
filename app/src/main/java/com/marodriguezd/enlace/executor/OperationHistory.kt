@@ -7,7 +7,7 @@ import org.json.JSONObject
  * The visible, persistent history of executed orders: one JSON object
  * per line in a file in the app's private storage. Every attempt —
  * executed or rejected by the rails — is recorded with the counterpart
- * that asked for it, so what Astel did on the phone can always be
+ * that asked for it, so what the agent did on the phone can always be
  * audited on the phone itself. Capped at [MAX_ENTRIES]; pure
  * `java.io` + org.json so it is unit-testable on the JVM.
  *

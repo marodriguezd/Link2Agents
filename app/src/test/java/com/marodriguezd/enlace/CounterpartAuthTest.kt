@@ -9,13 +9,13 @@ import org.junit.Test
 class CounterpartAuthTest {
 
     private val stored = mapOf(
-        "VM de Astel" to "a".repeat(64),
+        "VM del agente" to "a".repeat(64),
         "Portátil" to "b".repeat(64),
     )
 
     @Test
     fun `a valid token resolves to its counterpart`() {
-        assertEquals("VM de Astel", CounterpartAuth.authenticate("a".repeat(64), stored))
+        assertEquals("VM del agente", CounterpartAuth.authenticate("a".repeat(64), stored))
         assertEquals("Portátil", CounterpartAuth.authenticate("b".repeat(64), stored))
     }
 
@@ -30,7 +30,7 @@ class CounterpartAuthTest {
 
     @Test
     fun `a revoked counterpart no longer authenticates`() {
-        val afterRevoke = stored - "VM de Astel"
+        val afterRevoke = stored - "VM del agente"
         assertNull(CounterpartAuth.authenticate("a".repeat(64), afterRevoke))
     }
 

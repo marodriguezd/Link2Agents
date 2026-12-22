@@ -2,32 +2,30 @@
 
 ## Quién escucha y quién marca (inversión del 22 dic 2026)
 
-Diseño original: la app marcaba hacia un servidor en la VM de Astel.
+Diseño original: la app marcaba hacia un servidor en la VM del agente.
 Ese diseño chocó con un hecho de plataforma verificado en la doc del
 conector Tailscale de Muse: **el cliente Tailscale de la VM es de
 solo salida** — «joins as a client only; it makes outgoing connections
 and accepts none, hosts nothing» —, así que el móvil nunca podría
-entrar a la VM. El A059, en cambio, es un nodo Tailscale completo y sí
+entrar a la VM. El teléfono, en cambio, es un nodo Tailscale completo y sí
 acepta entrantes (el puente ADB ya funcionaba así: la VM salía hacia
 el móvil).
 
-Por propuesta de Miguel (22 dic 2026, 10:40: «¿Y no se podría entonces
-que sea mi propio móvil?»), **el canal se invierte**, con el patrón del
-modo tailnet de Buddy:
+**El canal se invierte**, con el patrón del modo tailnet de
+Buddy:
 
 - **La app es el servidor:** Enlace escucha WebSocket **solo en la
   dirección Tailscale del propio teléfono** (la descubre en tiempo de
   ejecución entre sus interfaces, en el rango 100.64.0.0/10; nunca en
   0.0.0.0: sin superficie en la LAN ni en internet). Puerto **8787**,
   ruta **`/enlace`**.
-- **Astel es el cliente:** su extremo marca hacia
-  `ws://<ip-tailscale-del-A059>:8787/enlace` como conexión saliente,
+- **El agente es el cliente:** su extremo marca hacia
+  `ws://<ip-tailscale-del-telefono>:8787/enlace` como conexión saliente,
   que es justo lo que su VM sí puede hacer, con reconexión y backoff
   exponencial (5 s → 60 s; la lógica `BackoffPolicy` pasa al cliente).
 - Tailscale sigue siendo el único transporte (decisión A) y el
-  alojamiento no depende de ninguna máquina de escritorio de Miguel
-  (decisión de estabilidad del 22 dic 2026): el backend del canal es
-  el propio dispositivo servido.
+  alojamiento no depende de ninguna máquina de escritorio del
+  dueño: el backend del canal es el propio dispositivo servido.
 
 Si Tailscale está caído o el teléfono no tiene dirección tailnet, el
 oyente queda apagado y la app sigue en **modo presencia local**
@@ -35,8 +33,8 @@ oyente queda apagado y la app sigue en **modo presencia local**
 
 *Implementado el 22 dic 2026: el oyente vive en la app
 (`EnlaceListener` + `MiniWsServer`, RFC 6455 propio — ver
-`docs/dependencias.md`) y el cliente de Astel en
-`server/enlace_server/client.py`. Verificado sin el A059: el oyente,
+`docs/dependencias.md`) y el cliente del agente en
+`server/enlace_server/client.py`. Verificado sin el teléfono: el oyente,
 en loopback en los tests de la app; el cliente, contra un oyente
 falso equivalente en los tests del paquete Python.*
 
@@ -45,22 +43,22 @@ falso equivalente en los tests del paquete Python.*
 Patrón Buddy: no hay un token único del canal, sino **un token por
 contraparte**, revocable por separado desde la app.
 
-- Miguel crea en la app una contraparte (p. ej. «VM de Astel») y la
+- El dueño crea en la app una contraparte (p. ej. «VM del agente») y la
   app genera su token; ese valor se copia **una vez** al extremo de
-  Astel, que lo guarda en su directorio de estado (0600, fuera del
+  El agente, que lo guarda en su directorio de estado (0600, fuera del
   repo). En la app, los tokens se guardan cifrados con Android
   Keystore (`TokenStore`); nunca van en el repo ni en logs.
 - **Primer frame tras cada conexión** (si el servidor lo rechaza,
   cierra con 1008):
 
 ```json
-{"type":"auth","token":"<token-de-la-contraparte>","client":"Astel VM","clientVersion":"0.1.0"}
+{"type":"auth","token":"<token-de-la-contraparte>","client":"Agent VM","clientVersion":"0.1.0"}
 ```
 
 La app registra qué contraparte se conectó y cuándo. Revocar una
 contraparte en la app corta su acceso desde ese momento.
 
-## Presencia (app → Astel, cada 30 s mientras haya conexión)
+## Presencia (app → el agente, cada 30 s mientras haya conexión)
 
 Tras la autenticación, la app envía enseguida un frame de presencia y
 lo repite cada 30 s mientras el cliente siga conectado. Es el mismo
@@ -70,7 +68,7 @@ contenido que el latido del diseño original, con el tipo cambiado:
 {
   "type": "presence",
   "ts": 1766000000000,
-  "device": "Nothing A059",
+  "device": "<modelo del teléfono>",
   "appVersion": "0.1.0",
   "batteryPct": 87,
   "charging": true,
@@ -87,33 +85,33 @@ contenido que el latido del diseño original, con el tipo cambiado:
 detección de Shizuku es de **presencia** (paquete instalado); el enlace
 con su binder es F2.
 
-Astel puede pedir la presencia en cualquier momento con
+El agente puede pedir la presencia en cualquier momento con
 `{"type":"presence_request"}` y la app responde con un frame de
-presencia inmediato. **Astel responde a cada frame de presencia con
+presencia inmediato. **El agente responde a cada frame de presencia con
 un `{"type":"ack","ts":<epoch ms>}`** (vale cualquier otro frame suyo
 como prueba de vida): el `ack` cambia de dirección respecto al diseño
 original, porque quien emite el pulso ahora es la app.
 
-## Stay alive bidireccional (idea de Miguel, 22 dic 2026 00:46)
+## Stay alive bidireccional
 
 Ningún extremo se fía de que el otro sigue vivo: ambos emiten y ambos
 vigilan, con un **umbral de silencio de ~5 minutos** — el mismo
 principio que el modo vigilante de la flota, dentro del canal. Con la
 inversión, las direcciones quedan así:
 
-- **La app → Astel:** el frame de presencia de arriba, cada 30 s
+- **La app → el agente:** el frame de presencia de arriba, cada 30 s
   mientras haya un cliente conectado.
-- **Astel → la app:** el `ack` a cada presencia (y cualquier frame de
+- **El agente → la app:** el `ack` a cada presencia (y cualquier frame de
   órdenes o sondeo vale igual como prueba de vida).
 - **Vigilancia en la app (`LivenessWatchdog`, sobre el silencio
   entrante):** si un cliente está conectado y no llega ningún frame
   suyo en 5 min (desde el último frame, o desde la conexión si aún no
   llegó ninguno), la app lo señala en el dispositivo (registro,
   notificación y aviso en la pantalla de estado). Un servidor no
-  puede detectar a un cliente que nunca se conecta: si Astel no está,
+  puede detectar a un cliente que nunca se conecta: si el agente no está,
   simplemente no hay sesión, y eso consta en el registro como ausencia
   de conexiones.
-- **Vigilancia en Astel (cliente Python):** si con la conexión abierta
+- **Vigilancia en el agente (cliente Python):** si con la conexión abierta
   dejan de llegar presencias durante 5 min, o la conexión cae y los
   reintentos con backoff no la recuperan, el dispositivo se presume
   caído o sin red y así consta en los reportes de la flota; cuando la
@@ -124,9 +122,9 @@ inversión, las direcciones quedan así:
   «se están haciendo cosas» se comprueba mirando esos relojes, no
   creyendo a nadie.
 
-## El extremo de Astel y la implementación de referencia
+## El extremo del agente y la implementación de referencia
 
-El extremo de Astel es un **cliente Python** que reutiliza el paquete
+El extremo del agente es un **cliente Python** que reutiliza el paquete
 de `server/`: el registro de presencia (que pasa a alimentarse de los
 frames que recibe) y la lógica de viveza, ya probados. El **servidor
 Python del PR #7 queda como implementación de referencia** del
@@ -136,7 +134,7 @@ Tailscale de Muse acepte entrantes; no es el despliegue actual.
 
 ## Órdenes (F2): frames y lista cerrada v1
 
-Las órdenes viajan de Astel a la app por la misma conexión
+Las órdenes viajan del agente a la app por la misma conexión
 (cliente → servidor), solo desde sesiones autenticadas:
 
 ```json
@@ -224,7 +222,7 @@ sostiene la ejecución.
 
 ## Dos hallazgos de dispositivo (verificación F2, 22 dic 2026)
 
-La primera pasada real sobre el A059 corrigió dos supuestos del
+La primera pasada real sobre el dispositivo corrigió dos supuestos del
 diseño, ya arreglados en la app:
 
 - **`pm install` no lee el almacenamiento privado de la app.** La
@@ -276,7 +274,7 @@ El espejo de la subida, para las capturas: tras el resultado de
 Cada descarga es de un solo uso (se borra al servirse) y el cliente
 verifica el SHA-256 contra el que traía el resultado de la orden.
 Las operaciones de pantalla exigen el **servicio de accesibilidad**
-activo (lo concede Miguel en Ajustes; no depende de Shizuku).
+activo (lo concede el dueño en Ajustes; no depende de Shizuku).
 
 ## Parada
 

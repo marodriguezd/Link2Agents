@@ -1,4 +1,4 @@
-"""El cliente de Astel contra un oyente falso equivalente a la app.
+"""El cliente del agente contra un oyente falso equivalente a la app.
 
 El oyente falso implementa docs/PROTOCOL.md como la app: exige el auth
 de contraparte (cierre 1008 si no vale), empuja presencia y espera el
@@ -12,10 +12,10 @@ import json
 import pytest
 from websockets.asyncio.server import serve
 
-from enlace_server.client import AstelClient, ClientConfig
+from enlace_server.client import AgentClient, ClientConfig
 
 TOKEN = "token-de-la-contraparte"
-DEVICE = "Fake A059"
+DEVICE = "Fake Phone"
 
 
 class FakeApp:
@@ -94,7 +94,7 @@ async def _scenario(config: ClientConfig) -> None:
             check_seconds=config.check_seconds,
             backoff_initial_ms=config.backoff_initial_ms,
         )
-        client = AstelClient(config, TOKEN)
+        client = AgentClient(config, TOKEN)
         task = asyncio.create_task(client.run())
         try:
             # Conecta, se autentica, recibe presencia y la confirma.
@@ -137,7 +137,7 @@ async def _bad_token_scenario(config: ClientConfig) -> None:
             check_seconds=config.check_seconds,
             backoff_initial_ms=config.backoff_initial_ms,
         )
-        client = AstelClient(config, "token-equivocado")
+        client = AgentClient(config, "token-equivocado")
         task = asyncio.create_task(client.run())
         try:
             # El oyente cierra con 1008 y el cliente reintenta con backoff:

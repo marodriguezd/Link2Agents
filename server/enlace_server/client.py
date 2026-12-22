@@ -1,6 +1,6 @@
-"""Cliente de Enlace: el extremo de Astel tras la inversión del canal.
+"""Cliente de Enlace: el extremo del agente tras la inversión del canal.
 
-La app aloja el oyente en el propio A059 (solo en su dirección
+La app aloja el oyente en el propio teléfono (solo en su dirección
 Tailscale); este cliente marca hacia él como conexión saliente — la
 única dirección que el Tailscale de la VM permite — con backoff
 exponencial, se autentica con el token de su contraparte, confirma
@@ -8,19 +8,19 @@ cada presencia con un `ack` y mantiene el registro de presencia
 consultable, con la vigilancia de silencio simétrica (docs/PROTOCOL.md).
 
 Configuración por entorno:
-- ENLACE_DEVICE_HOST: dirección Tailscale del A059 (obligatoria).
+- ENLACE_DEVICE_HOST: dirección Tailscale del teléfono (obligatoria).
 - ENLACE_PORT: 8787 por defecto.
-- ENLACE_CLIENT_TOKEN_FILE: token de la contraparte «VM de Astel»,
+- ENLACE_CLIENT_TOKEN_FILE: token de la contraparte «VM del agente»,
   creado en la app y copiado aquí una vez (0600). Defecto:
   ~/.local/share/enlace-server/client-token
 - ENLACE_STATE_FILE: registro de presencia (defecto: presence.json
   junto al token).
 - ENLACE_SILENCE_MS / ENLACE_CHECK_SECONDS: viveza (5 min / 15 s).
 - ENLACE_BACKOFF_INITIAL_MS: primer reintento (5 s por defecto).
-- ENLACE_PROXY: proxy HTTP CONNECT para alcanzar la tailnet. En la VM
-  de Astel la tailnet solo se alcanza por el proxy del entorno en su
-  puerto 3130; `client.py` lo deriva solo de HTTPS_PROXY si
-  ENLACE_PROXY no está fijado (misma credencial, puerto 3130).
+- ENLACE_PROXY: proxy HTTP CONNECT para alcanzar la tailnet, para
+  entornos donde la tailnet solo se alcanza a través de un proxy;
+  `client.py` lo deriva de HTTPS_PROXY si ENLACE_PROXY no está
+  fijado.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from .liveness import SilenceTracker
 
 log = logging.getLogger("enlace-client")
 
-CLIENT_NAME = "Astel VM"
+CLIENT_NAME = "Agent VM"
 CLIENT_VERSION = "0.1.0"
 
 
@@ -52,7 +52,7 @@ def now_ms() -> int:
 
 
 def derive_tailnet_proxy() -> str | None:
-    """El proxy CONNECT de la tailnet en la VM de Astel: el del entorno
+    """El proxy CONNECT de la tailnet en la VM del agente: el del entorno
     (HTTPS_PROXY) con el puerto cambiado a 3130, que es el que enruta a
     la tailnet. None si no hay proxy en el entorno."""
     raw = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
@@ -104,7 +104,7 @@ class ClientConfig:
         return f"ws://{self.host}:{self.port}/enlace"
 
 
-class AstelClient:
+class AgentClient:
     def __init__(self, config: ClientConfig, token: str) -> None:
         self.config = config
         self.token = token
@@ -202,10 +202,10 @@ def main() -> None:
     config = ClientConfig.from_env()
     if not config.host:
         raise SystemExit(
-            "falta ENLACE_DEVICE_HOST (la dirección Tailscale del A059)"
+            "falta ENLACE_DEVICE_HOST (la dirección Tailscale del teléfono)"
         )
     token = load_token(config.token_file)
-    asyncio.run(AstelClient(config, token).run())
+    asyncio.run(AgentClient(config, token).run())
 
 
 if __name__ == "__main__":

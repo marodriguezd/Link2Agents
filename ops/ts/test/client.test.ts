@@ -27,7 +27,7 @@ function handleFrame(ws: WebSocket, frame: ReceivedFrame): void {
   received.push(frame);
   switch (frame.type) {
     case "auth":
-      ws.send(JSON.stringify({ type: "presence", ts: 111, device: "Fake A059" }));
+      ws.send(JSON.stringify({ type: "presence", ts: 111, device: "Fake Phone" }));
       break;
     case "order": {
       // Acuse al encolar, resultado después (ping tarda más a propósito:
@@ -113,7 +113,7 @@ test("connect autentica, recibe presencia y la confirma con ack", async () => {
     assert.equal(auth?.client, "Enlace TS");
     assert.equal(auth?.token, "token-falso");
     assert.equal(presences.length, 1);
-    assert.equal((presences[0] as { device: string }).device, "Fake A059");
+    assert.equal((presences[0] as { device: string }).device, "Fake Phone");
     // La cortesía del protocolo: el cliente confirmó la presencia.
     assert.ok(received.some((f) => f.type === "ack" && f.ts === 111));
   } finally {

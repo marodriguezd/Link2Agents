@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Enlace's accessibility service (F2 piece 3): the second screen
-     path, Buddy-style. It exists so Astel can see and touch the screen
-     through the channel; Miguel enables it in system Accessibility
+     path, Buddy-style. It exists so the agent can see and touch the screen
+     through the channel; the owner enables it in system Accessibility
      settings (it cannot be granted programmatically).
      canTakeScreenshot is API 30+; the gateway also checks the API
      level at runtime and reports the screenshot as unavailable below
