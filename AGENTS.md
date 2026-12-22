@@ -234,6 +234,18 @@ los `gradle.properties` — `install.sh` la toma de
 Subidas de versión: deliberadas y aprobadas por Miguel; última versión
 completamente estable, nunca previews.
 
+## Set de skills (pasada de flota, 22 dic 2026)
+
+En `skills/` vive el set vendorado de Enlace (10 skills: 5 de
+chrisbanes/skills y 2 de android/skills, Apache-2.0; 3 de
+wshobson/agents, MIT), con la procedencia y la licencia verificada
+contra el fichero real en `skills/PROVENANCE.md`. Se sigue lo más a
+rajatabla posible; los añadidos de la casa (principios rector y de
+producto, raíles del §2, interfaz mínima) van por encima, nunca en
+vez — y si una skill choca con un raíl, manda el raíl. La revisión
+de aplicación (qué toca de lo ya construido) está en el mismo
+PROVENANCE.md.
+
 ## 6. Decisiones cerradas (no reabrir)
 
 - Repo privada de momento; nombre **Enlace**; paquete
