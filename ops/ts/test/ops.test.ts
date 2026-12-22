@@ -16,7 +16,14 @@ import {
   typeText,
   uninstall,
 } from "../src/ops.js";
-import { validateCommand } from "../src/validate.js";
+import {
+  bridgeAckFrame,
+  bridgeCloseFrame,
+  bridgeDataFrame,
+  bridgeOpenFrame,
+  vmServiceTunnel,
+} from "../src/bridges.js";
+import { validateBridgeUse, validateCommand } from "../src/validate.js";
 
 test("los constructores devuelven {op, args} del catálogo", () => {
   assert.deepEqual(ping(), { op: "ping", args: {} });
@@ -111,6 +118,30 @@ test("cada raíl roto produce error en el validador", () => {
   assert.ok(validateCommand("type_text", { text: "x".repeat(501) }).length > 0);
   // press_key: lista cerrada
   assert.ok(validateCommand("press_key", { key: "power" }).length > 0);
+});
+
+test("el constructor del túnel y los frames del puente tienen la forma del protocolo", () => {
+  assert.deepEqual(vmServiceTunnel({ package: "com.marodriguezd.mountain" }), {
+    use: "vm_service_tunnel",
+    args: { package: "com.marodriguezd.mountain" },
+  });
+  assert.throws(() => vmServiceTunnel({ package: "com.example.app" }));
+  assert.deepEqual(validateBridgeUse("vm_service_tunnel", { package: "com.marodriguezd.aura" }), []);
+  const request = vmServiceTunnel({ package: "com.marodriguezd.aura" });
+  assert.deepEqual(bridgeOpenFrame("b1", request), {
+    type: "bridge_open",
+    bridge: "b1",
+    use: "vm_service_tunnel",
+    args: { package: "com.marodriguezd.aura" },
+  });
+  assert.deepEqual(bridgeDataFrame("b1", 3, "aG9sYQ=="), {
+    type: "bridge_data",
+    bridge: "b1",
+    seq: 3,
+    data: "aG9sYQ==",
+  });
+  assert.deepEqual(bridgeAckFrame("b1", 3), { type: "bridge_ack", bridge: "b1", ok: true, upto: 3 });
+  assert.deepEqual(bridgeCloseFrame("b1"), { type: "bridge_close", bridge: "b1" });
 });
 
 test("los constructores lanzan en construcción si el raíl se rompe", () => {

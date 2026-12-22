@@ -43,7 +43,11 @@ def ts_bridges() -> set[str] | None:
     path = ROOT / "ops" / "ts" / "src" / "bridges.ts"
     if not path.exists():
         return None
-    return set(re.findall(r'"(\w+)":', path.read_text()))
+    text = path.read_text()
+    block = re.search(r"BRIDGE_BUILDERS = \{(.*?)\} as const", text, re.DOTALL)
+    if not block:
+        return set()
+    return set(re.findall(r'"(\w+)":', block.group(1)))
 
 
 def kotlin_ops() -> set[str]:
