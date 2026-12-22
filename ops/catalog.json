@@ -9,7 +9,11 @@
   "download": "download_start/download_chunk/download_finish: recogida de resultados tipo download (capturas).",
   "order": "Una operación: {type, id, cmd?, op, args}. cmd es el id único del comando (uuid del cliente); sin cmd, la app genera uno. Respuesta: ack al encolar y order_result al ejecutar.",
   "sync_history": "Sincronización: {type, sinceSeq} → {type:history_sync, entries:[...]} con los asientos de seq mayor.",
-  "upload": "upload_start/upload_chunk/upload_finish: transferencia de sesión (F5), no entra en la cola."
+  "upload": "upload_start/upload_chunk/upload_finish: transferencia de sesión (F5), no entra en la cola.",
+  "bridge_open": "Puente de flujo: {type, bridge, use, args} — abre un puente del mecanismo general con un uso del catálogo de puentes. Respuesta: bridge_ack.",
+  "bridge_ack": "{type, bridge, ok, port?, detail?, upto?}. Sin upto: resultado de la apertura. Con upto: acuse acumulativo de ventana (bridge_data escrito hasta ese seq).",
+  "bridge_data": "{type, bridge, seq, data(base64)} — un trozo del flujo, en ambos sentidos. Ventana: nadie corre más de 8 trozos sin acuse.",
+  "bridge_close": "{type, bridge, reason?} — cierra el puente; lo puede enviar cualquiera de los dos extremos."
  },
  "ops": [
   {
@@ -213,5 +217,21 @@
  "ownPackage": "com.marodriguezd.enlace",
  "packagePattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
  "permissionPattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$",
- "version": 1
+ "version": 1,
+ "bridges": [
+  {
+   "name": "vm_service_tunnel",
+   "mechanism": "bridge",
+   "gate": "shizuku",
+   "args": {
+    "package": {
+     "fleet": true,
+     "pattern": "package",
+     "required": true,
+     "type": "string"
+    }
+   },
+   "target": "El servicio VM de Dart de un proceso del paquete: la app descubre su puerto loopback en el dispositivo y lo verifica hablando su protocolo antes de puentear un byte. El cliente nunca nombra host ni puerto."
+  }
+ ]
 }

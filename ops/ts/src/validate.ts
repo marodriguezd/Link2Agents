@@ -185,3 +185,40 @@ export function assertValidCommand(op: string, args: Record<string, unknown>): v
     throw new Error(`comando inválido (${op}): ${errors.join("; ")}`);
   }
 }
+
+/**
+ * Reglas de los usos del mecanismo de puentes (`bridges` en el
+ * catálogo): el mismo espejo, para las aperturas `bridge_open`.
+ * El destino nunca se nombra: el único argumento es el paquete.
+ */
+export const BRIDGE_ARG_RULES: Readonly<Record<string, Readonly<Record<string, ArgRule>>>> = {
+  vm_service_tunnel: {
+    package: FLEET_PACKAGE_ARG,
+  },
+};
+
+/** Valida una apertura de puente contra los raíles del catálogo. */
+export function validateBridgeUse(use: string, args: Record<string, unknown>): string[] {
+  const rules = BRIDGE_ARG_RULES[use];
+  if (!rules) {
+    return [`uso de puente fuera del catálogo: ${use}`];
+  }
+  const errors: string[] = [];
+  for (const name of Object.keys(args)) {
+    if (!(name in rules)) {
+      errors.push(`argumento fuera del catálogo para ${use}: ${name}`);
+    }
+  }
+  for (const [name, rule] of Object.entries(rules)) {
+    errors.push(...validateArg(use, name, rule, args[name]));
+  }
+  return errors;
+}
+
+/** Como validateBridgeUse, pero lanza con los errores si no pasa. */
+export function assertValidBridgeUse(use: string, args: Record<string, unknown>): void {
+  const errors = validateBridgeUse(use, args);
+  if (errors.length > 0) {
+    throw new Error(`puente inválido (${use}): ${errors.join("; ")}`);
+  }
+}

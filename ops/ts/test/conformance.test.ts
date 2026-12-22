@@ -4,8 +4,15 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { BRIDGE_BUILDERS, BRIDGE_USE_NAMES } from "../src/bridges.js";
 import { BUILDERS, OP_NAMES } from "../src/ops.js";
-import { ARG_RULES, OWN_PACKAGE, validateCommand } from "../src/validate.js";
+import {
+  ARG_RULES,
+  BRIDGE_ARG_RULES,
+  OWN_PACKAGE,
+  validateBridgeUse,
+  validateCommand,
+} from "../src/validate.js";
 
 /**
  * Conformidad contra la fuente de verdad: ops/catalog.json.
@@ -34,6 +41,7 @@ interface Catalog {
   fleetPrefix: string;
   ownPackage: string;
   ops: Array<{ name: string; gate: string; args: Record<string, CatalogArg> }>;
+  bridges: Array<{ name: string; gate: string; args: Record<string, CatalogArg> }>;
 }
 
 function loadCatalog(): Catalog {
@@ -109,6 +117,33 @@ test("las claves de argumentos del SDK son las del catálogo, operación a opera
 
 test("las constantes del validador coinciden con el catálogo", () => {
   assert.equal(OWN_PACKAGE, catalog.ownPackage);
+});
+
+test("el conjunto de puentes del SDK es idéntico al catálogo", () => {
+  const catalogBridges = new Map(catalog.bridges.map((bridge) => [bridge.name, bridge]));
+  const catalogNames = [...catalogBridges.keys()].sort();
+  assert.deepEqual([...BRIDGE_USE_NAMES].sort(), catalogNames);
+  assert.deepEqual(Object.keys(BRIDGE_BUILDERS).sort(), catalogNames);
+  assert.deepEqual(Object.keys(BRIDGE_ARG_RULES).sort(), catalogNames);
+  for (const [name, bridge] of catalogBridges) {
+    assert.deepEqual(
+      Object.keys(BRIDGE_ARG_RULES[name] ?? {}).sort(),
+      Object.keys(bridge.args).sort(),
+      `${name}: claves de argumentos distintas de las del catálogo`,
+    );
+  }
+});
+
+test("los raíles de los puentes se cumplen", () => {
+  // El único argumento del túnel es un paquete de la flota.
+  assert.deepEqual(validateBridgeUse("vm_service_tunnel", { package: "com.marodriguezd.aura" }), []);
+  assert.ok(validateBridgeUse("vm_service_tunnel", { package: "com.example.app" }).length > 0);
+  assert.ok(validateBridgeUse("vm_service_tunnel", {}).length > 0);
+  assert.ok(
+    validateBridgeUse("vm_service_tunnel", { package: "com.marodriguezd.aura", port: 8181 }).length > 0,
+    "el puerto no es un argumento: el destino no lo nombra el cliente",
+  );
+  assert.ok(validateBridgeUse("generic_tcp", { package: "com.marodriguezd.aura" }).length > 0);
 });
 
 test("los argumentos válidos de cada operación pasan el validador", () => {

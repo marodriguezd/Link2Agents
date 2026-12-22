@@ -30,12 +30,21 @@ KNOWN_OPS = {
     "swipe", "type_text", "press_key", "screenshot",
 }
 
+# The fake's mirror of the bridge catalog (ops/catalog.json
+# "bridges"; scripts/check-catalog.py fails on drift).
+KNOWN_BRIDGES = {
+    "vm_service_tunnel",
+}
+
 
 class FakeApp:
     def __init__(self) -> None:
         self.uploaded: dict[str, bytes] = {}
         self.installed: list[str] = []
         self.launched: list[str] = []
+        # Bridges: an echo endpoint behind every accepted bridge.
+        self.bridges: dict[str, dict] = {}
+        self.bridges_closed: list[str] = []
         # Queue semantics (P2 mirror): commands by id, an execution
         # log (one entry per real execution — dedupe keeps it at 1)
         # and a mini history with seq for sync_history.
@@ -67,6 +76,32 @@ class FakeApp:
                 kind = frame.get("type")
                 if kind == "order":
                     await self._order(ws, frame)
+                elif kind == "bridge_open":
+                    await self._bridge_open(ws, frame)
+                elif kind == "bridge_data":
+                    # Echo: the same chunk comes back, plus the
+                    # cumulative window ack the real app sends.
+                    await ws.send(json.dumps(
+                        {
+                            "type": "bridge_data",
+                            "bridge": frame["bridge"],
+                            "seq": frame["seq"],
+                            "data": frame["data"],
+                        }
+                    ))
+                    await ws.send(json.dumps(
+                        {
+                            "type": "bridge_ack",
+                            "bridge": frame["bridge"],
+                            "ok": True,
+                            "upto": frame["seq"],
+                        }
+                    ))
+                elif kind == "bridge_ack":
+                    pass  # the client's window acks: nothing to do
+                elif kind == "bridge_close":
+                    self.bridges.pop(frame["bridge"], None)
+                    self.bridges_closed.append(frame["bridge"])
                 elif kind == "batch":
                     await self._batch(ws, frame)
                 elif kind == "batch_status":
@@ -146,6 +181,24 @@ class FakeApp:
                     ))
         finally:
             presence.cancel()
+
+    async def _bridge_open(self, ws, frame) -> None:
+        bridge = frame["bridge"]
+        use = frame.get("use", "")
+        package = (frame.get("args") or {}).get("package", "")
+        if use not in KNOWN_BRIDGES:
+            detail = f"uso de puente fuera del catálogo: {use}"
+        elif not package.startswith("com.marodriguezd."):
+            detail = f"el túnel es solo para paquetes de la flota: {package}"
+        else:
+            self.bridges[bridge] = {"use": use, "package": package}
+            await ws.send(json.dumps(
+                {"type": "bridge_ack", "bridge": bridge, "ok": True, "port": 43210}
+            ))
+            return
+        await ws.send(json.dumps(
+            {"type": "bridge_ack", "bridge": bridge, "ok": False, "detail": detail}
+        ))
 
     async def _presence(self, ws) -> None:
         while True:
@@ -397,6 +450,41 @@ def test_batch_with_a_bad_op_is_rejected_whole():
             assert ack["accepted"] is False
             assert app.launched == []
             assert app.executions == []
+
+    run_with_app(app, scenario)
+
+
+def test_vm_tunnel_echoes_bytes_end_to_end():
+    app = FakeApp()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            tunnel = await device.open_vm_tunnel("com.marodriguezd.mountain")
+            assert tunnel.remote_port == 43210
+            assert tunnel.uri("tok123") == f"http://127.0.0.1:{tunnel.port}/tok123/"
+            reader, writer = await asyncio.open_connection("127.0.0.1", tunnel.port)
+            writer.write(b"GET / HTTP/1.0\r\n\r\n")
+            await writer.drain()
+            echoed = await asyncio.wait_for(reader.readexactly(18), timeout=5)
+            assert echoed == b"GET / HTTP/1.0\r\n\r\n"
+            writer.close()
+            await tunnel.close()
+            assert tunnel.closed
+        assert app.bridges_closed, "el cierre llegó a la app falsa"
+
+    run_with_app(app, scenario)
+
+
+def test_vm_tunnel_rejections():
+    app = FakeApp()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            with pytest.raises(DeviceError):
+                await device.open_vm_tunnel("com.example.otra")
+            with pytest.raises(DeviceError):
+                await device._open_bridge("generic_tcp", {"package": "com.marodriguezd.mountain"})
+        assert app.bridges == {}
 
     run_with_app(app, scenario)
 

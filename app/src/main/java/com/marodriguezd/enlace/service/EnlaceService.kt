@@ -107,6 +107,18 @@ class EnlaceService : Service() {
         }
         val uploadsBySession =
             java.util.concurrent.ConcurrentHashMap<EnlaceListener.Session, MutableSet<String>>()
+        // Stream bridges (general mechanism): the resolver works
+        // over the same Shizuku runner; the probe and the connector
+        // are plain loopback sockets.
+        val bridgeManager = com.marodriguezd.enlace.executor.BridgeManager(
+            history = history,
+            shizukuReady = { ShizukuGate.isReady() },
+            resolver = com.marodriguezd.enlace.executor.ShellVmServiceResolver(
+                runner = shellRunner,
+                probe = com.marodriguezd.enlace.executor.SocketVmServiceProbe::verify,
+            ),
+            connector = com.marodriguezd.enlace.executor.SocketBridgeConnector(),
+        )
 
         val activeListener = EnlaceListener(
             counterpartTokens = { counterpartStore.tokenMap() },
@@ -164,7 +176,12 @@ class EnlaceService : Service() {
                     handleUpload(session, frame, uploadManager, history, uploadsBySession)
                 }
             },
+            onBridge = { session, frame ->
+                handleBridgeFrame(session, frame, bridgeManager, history)
+            },
             onSessionClosed = { session ->
+                // Bridges die with their session, like half uploads.
+                bridgeManager.closeSession(session)
                 // F5: a dropped session takes its half uploads with it.
                 val orphaned = uploadsBySession.remove(session).orEmpty()
                 orphaned.forEach { uploadManager.abort(it) }
@@ -222,6 +239,8 @@ class EnlaceService : Service() {
             {
                 // F5: uncollected downloads expire with the tick.
                 runCatching { executor.downloads.sweep() }
+                // Idle bridges (no traffic either way) are swept too.
+                runCatching { bridgeManager.sweepIdle(System.currentTimeMillis()) }
                 runCatching { tick(activeListener, probe) }
                     .onFailure { EnlaceState.appendLog("Tick falló: ${it.message}") }
             },
@@ -449,6 +468,50 @@ class EnlaceService : Service() {
             orders.execute {
                 val result = executor.execute(order, counterpart, cmd = cmd, batch = batchId)
                 runCatching { session.send(result.copy(cmd = cmd).toJson()) }
+                EnlaceState.history.value = history.load()
+            }
+        }
+    }
+
+    /**
+     * One bridge frame: `bridge_open` resolves on the orders thread
+     * (shell calls are slow); `bridge_data`/`bridge_ack`/
+     * `bridge_close` are latency-sensitive and run inline — they are
+     * a socket write, a counter and a close inside the manager.
+     */
+    private fun handleBridgeFrame(
+        session: EnlaceListener.Session,
+        frame: org.json.JSONObject,
+        bridges: com.marodriguezd.enlace.executor.BridgeManager,
+        history: OperationHistory,
+    ) {
+        val bridgeId = frame.optString("bridge")
+        when (frame.optString("type")) {
+            "bridge_open" -> {
+                val argsJson = frame.optJSONObject("args")
+                val args = mutableMapOf<String, String>()
+                argsJson?.keys()?.forEach { key -> args[key] = argsJson.optString(key) }
+                val counterpart = session.counterpart ?: "?"
+                val orders = orderExecutor
+                val open = {
+                    bridges.open(
+                        session = session,
+                        bridgeId = bridgeId,
+                        use = frame.optString("use"),
+                        args = args,
+                        counterpart = counterpart,
+                        send = { text -> runCatching { session.send(text) } },
+                    )
+                    EnlaceState.history.value = history.load()
+                }
+                if (orders != null) orders.execute { open() } else open()
+            }
+            "bridge_data" -> bridges.data(
+                session, bridgeId, frame.optInt("seq", -1), frame.optString("data"),
+            )
+            "bridge_ack" -> bridges.ack(session, bridgeId, frame.optInt("upto", -1))
+            "bridge_close" -> {
+                bridges.closeFromPeer(session, bridgeId)
                 EnlaceState.history.value = history.load()
             }
         }

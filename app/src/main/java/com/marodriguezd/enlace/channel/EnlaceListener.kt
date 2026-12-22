@@ -30,6 +30,7 @@ class EnlaceListener(
     private val onBatch: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onBatchStatus: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onSyncHistory: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
+    private val onBridge: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onSessionClosed: (Session) -> Unit = {},
 ) {
 
@@ -152,6 +153,10 @@ class EnlaceListener(
                 "batch" -> frame?.let { onBatch(session, it) }
                 "batch_status" -> frame?.let { onBatchStatus(session, it) }
                 "sync_history" -> frame?.let { onSyncHistory(session, it) }
+                // Stream bridges (general mechanism, named uses):
+                // the runner's VM-service tunnel rides these frames.
+                "bridge_open", "bridge_data", "bridge_ack", "bridge_close" ->
+                    frame?.let { onBridge(session, it) }
                 else -> onEvent(
                     "Mensaje de ${session.counterpart}: ${text.take(120)}",
                 )
