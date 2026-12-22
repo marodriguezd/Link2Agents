@@ -15,6 +15,7 @@ import pytest
 import websockets
 
 from enlace_server.client import ClientConfig
+from enlace_server import device as device_module
 from enlace_server.device import DeviceError, DeviceSession
 
 TOKEN = "d" * 64
@@ -42,6 +43,9 @@ class FakeApp:
         self.uploaded: dict[str, bytes] = {}
         self.installed: list[str] = []
         self.launched: list[str] = []
+        # Upload mirror: seqs whose first ack is swallowed, to prove
+        # the client resends and the receiver re-acks idempotently.
+        self.drop_chunk_acks: set[int] = set()
         # Bridges: an echo endpoint behind every accepted bridge.
         self.bridges: dict[str, dict] = {}
         self.bridges_closed: list[str] = []
@@ -120,25 +124,45 @@ class FakeApp:
                         "name": frame["fileName"],
                         "size": frame["sizeBytes"],
                         "sha": frame["sha256"],
-                        "chunks": {},
+                        "data": bytearray(),
+                        "next": 0,
                     }
                     await ws.send(json.dumps(
                         {"type": "upload_ack", "uploadId": frame["uploadId"], "ok": True}
                     ))
                 elif kind == "upload_chunk":
                     up = uploads[frame["uploadId"]]
-                    up["chunks"][frame["seq"]] = base64.b64decode(frame["data"])
+                    seq = frame["seq"]
+                    if seq == up["next"]:
+                        up["data"] += base64.b64decode(frame["data"])
+                        up["next"] += 1
+                    elif seq == up["next"] - 1 and up["next"] > 0:
+                        pass  # retransmisión del último: re-ack sin reescribir
+                    else:
+                        uploads.pop(frame["uploadId"], None)
+                        await ws.send(json.dumps(
+                            {
+                                "type": "upload_ack",
+                                "uploadId": frame["uploadId"],
+                                "ok": False,
+                                "detail": f"seq esperado {up['next']}, recibido {seq} (subida abortada)",
+                            }
+                        ))
+                        continue
+                    if seq in self.drop_chunk_acks:
+                        self.drop_chunk_acks.discard(seq)
+                        continue  # el ack se pierde por el camino
                     await ws.send(json.dumps(
                         {
                             "type": "upload_ack",
                             "uploadId": frame["uploadId"],
                             "ok": True,
-                            "nextSeq": frame["seq"] + 1,
+                            "nextSeq": up["next"],
                         }
                     ))
                 elif kind == "upload_finish":
                     up = uploads.pop(frame["uploadId"])
-                    data = b"".join(up["chunks"][s] for s in sorted(up["chunks"]))
+                    data = bytes(up["data"])
                     ok = (
                         len(data) == up["size"]
                         and hashlib.sha256(data).hexdigest() == up["sha"]
@@ -364,6 +388,26 @@ def test_upload_and_install_flow(tmp_path: Path):
     run_with_app(app, scenario)
     assert app.uploaded["/cache/uploads/aura.apk"] == payload
     assert app.installed == ["/cache/uploads/aura.apk"]
+
+
+def test_upload_survives_a_lost_chunk_ack(tmp_path: Path, monkeypatch):
+    """Un ack perdido ya no mata la subida: el cliente reenvía el
+    chunk y la app lo re-confirma sin reescribirlo (el hash final
+    sigue mandando). Réplica del fallo real con un APK de 86 MB."""
+    app = FakeApp()
+    app.drop_chunk_acks = {1}
+    monkeypatch.setattr(device_module, "ACK_TIMEOUT_S", 0.2)
+    apk = tmp_path / "grande.apk"
+    payload = os.urandom(70_000)
+    apk.write_bytes(payload)
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            path = await device.upload_apk(apk)
+        assert path == "/cache/uploads/grande.apk"
+
+    run_with_app(app, scenario)
+    assert app.uploaded["/cache/uploads/grande.apk"] == payload
 
 
 def test_screenshot_download_is_verified():

@@ -82,6 +82,14 @@ class UploadManager(
     fun writeChunk(uploadId: String, seq: Int, base64Data: String): ChunkResult {
         val session = sessions[uploadId]
             ?: return ChunkResult.Rejected("subida desconocida: $uploadId")
+        if (seq == session.nextSeq - 1 && session.nextSeq > 0) {
+            // Retransmisión del último chunk aceptado: su ack pudo
+            // perderse por el camino y el cliente lo reenvía. Re-ack
+            // idempotente SIN reescribir (lo recibido no cambia); la
+            // integridad del conjunto la garantiza el SHA-256 que
+            // finish verifica contra lo declarado en upload_start.
+            return ChunkResult.Ok
+        }
         if (seq != session.nextSeq) {
             return ChunkResult.Rejected("seq esperado ${session.nextSeq}, recibido $seq")
         }
