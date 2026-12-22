@@ -178,6 +178,19 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   verificación de tamaño y SHA-256 (`UploadManager`); solo un fichero
   verificado entra en la bandeja instalable y la subida queda en el
   historial (protocolo en `docs/PROTOCOL.md`). 50 tests en verde.
+  **Pieza 4, estado:** su núcleo (el proceso con identidad shell
+  arrancado por Shizuku) aterrizó ya en la pieza 1 como
+  `ShellService`; lo que resta — pantallas virtuales — va contra APIs
+  ocultas de Android, varía por versión/fabricante y **no se escribe
+  a ciegas**: queda encolado para desarrollarlo con el A059 en la
+  mano. Ninguna capacidad de la salida de F2 depende de ello.
+  **Pieza 5 hecha el 22 dic 2026:** `enlace_server/device.py` —
+  `DeviceSession` con órdenes, subida verificada, `install_apk`,
+  árbol y capturas con SHA-256, más la herramienta de tanda
+  `python -m enlace_server.device ops.json`; 16/16 pytest contra una
+  app falsa con el protocolo completo. Con esto, **toda la parte de
+  F2 construible en host está en main**; lo que queda es la
+  verificación en el A059 (encolada) y las pantallas virtuales.
   **Pieza 3 hecha el 22 dic 2026:** servicio de accesibilidad propio
   (árbol, gestos, captura) tras la interfaz `ScreenGateway`;
   operaciones `screen_tree`, `tap`, `swipe`, `type_text`, `press_key`
