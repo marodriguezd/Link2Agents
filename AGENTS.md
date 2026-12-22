@@ -100,11 +100,14 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   **Servidor WebSocket (lado VM) construido el 22 dic 2026** en
   `server/` (Python/uv; puerto 8787, ruta `/enlace`, ack por latido,
   stay alive simétrico, presencia consultable; servicio systemd
-  supervisado, ver `server/README.md`). **Despliegue en la tailnet
-  pendiente de la decisión de alojamiento de Miguel**: el cliente
-  Tailscale de esta VM es de solo salida y no acepta entrantes, así que
-  la VM no puede alojarlo de momento (opción recomendada: el portátil
-  de Miguel como anfitrión). Mientras tanto corre verificado en local.
+  supervisado, ver `server/README.md`). **Alojamiento decidido por
+  Miguel (22 dic 2026): el backend propio de Astel, nunca máquinas
+  suyas** («esto busca estabilidad»; el portátil quedó rechazado). El
+  cliente Tailscale de esta VM es de solo salida y no acepta entrantes,
+  así que el despliegue en la tailnet queda **aparcado** hasta que la
+  plataforma lo permita; mientras tanto el servidor corre verificado
+  en local y la primera prueba en el A059 será en modo presencia
+  local. No reabrir el alojamiento sin orden suya.
 - **F2 — Ejecutor Shizuku:** instalar/desinstalar, lanzar, permisos, shell,
   capturas; historial visible y rieles del §2 mecanizados.
 - **F3 — Integración con el protocolo de pasadas:** la app reporta los
@@ -140,5 +143,12 @@ completamente estable, nunca previews.
   vía de pantalla, helper shell arrancado por Shizuku con pantallas
   virtuales, operaciones como herramientas con tokens por contraparte)
   se deciden dentro de ese marco para F2/F3. No reabrir.
+- **Alojamiento del servidor: el backend propio de Astel** (Miguel,
+  22 dic 2026 10:39): «Tiene que ser tu propio backend mientras
+  trabajemos juntos como ahora, esto busca estabilidad». Rechazada la
+  opción de su portátil: el servidor no vive en máquinas de Miguel ni
+  depende de que estén encendidas. Como el Tailscale de la VM hoy es de
+  solo salida, el despliegue queda aparcado hasta que la plataforma
+  acepte entrantes; no reabrir ni mover el servidor a máquinas suyas.
 - Referencia de categoría: la app «Buddy» (F-Droid) hace de enlace entre
   agentes y el dispositivo ejecutándose en el propio móvil.

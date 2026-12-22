@@ -65,28 +65,36 @@ recorre con un **cliente falso**: token inválido rechazado, latido →
 detectado (umbral rebajado a 600 ms por configuración en la prueba) y
 recuperación al volver un latido.
 
-## Despliegue: estado (22 dic 2026)
+## Despliegue: decisión cerrada (Miguel, 22 dic 2026)
 
-⚠️ **La VM de Astel no puede alojar el servidor todavía.** El cliente
-Tailscale de esta VM es de **solo salida**: hace conexiones salientes y
-**no acepta ninguna entrante** — no se la puede alcanzar desde la
-tailnet ni puede alojar servicios (doc del conector Tailscale de Muse:
-«It joins as a client only. It makes outgoing connections and accepts
+**El servidor vive en el backend propio de Astel (esta VM), y en
+ninguna máquina de Miguel.** En sus palabras: «Tiene que ser tu propio
+backend mientras trabajemos juntos como ahora, esto busca
+estabilidad». La opción de alojarlo en su portátil quedó **rechazada**:
+el servidor no depende de que el portátil de Miguel esté encendido.
+
+⚠️ **Bloqueo de plataforma, no de este código:** el cliente Tailscale
+de esta VM es de **solo salida**: hace conexiones salientes y **no
+acepta ninguna entrante** — no se la puede alcanzar desde la tailnet
+ni puede alojar servicios (doc del conector Tailscale de Muse: «It
+joins as a client only. It makes outgoing connections and accepts
 none, hosts nothing»; `serve`/`funnel` no están disponibles y no se
-debe instalar otro cliente ni debilitar el aislamiento). Por eso el
-servicio queda instalado y verificado en local (`ENLACE_BIND=
-127.0.0.1`) y el despliegue en la tailnet espera la **decisión de
-alojamiento** de Miguel (subida al chat principal el 22 dic 2026):
+debe instalar otro cliente ni debilitar el aislamiento). Hoy no existe
+ruta para que el móvil entre a la VM por la tailnet.
 
-- **Opción recomendada:** alojarlo en el **portátil de Miguel**
-  (nodo Tailscale completo, 100.85.224.72): la app conectaría a
-  `ws://100.85.224.72:8787/enlace` y Astel consultaría la presencia
-  desde la VM como conexión saliente, que sí está permitida. Este
-  mismo paquete se instala allí con su `install.sh` (systemd).
-- Cuando se decida, basta fijar `ENLACE_BIND` a la dirección Tailscale
-  de la máquina anfitriona en su `enlace-server.env` y reinstalar.
+Consecuencia: el servicio queda **instalado, supervisado y corriendo
+en local** (`ENLACE_BIND=127.0.0.1`), listo, y el despliegue en la
+tailnet queda **aparcado** a la espera de que el Tailscale de Muse
+acepte entrantes (sin fecha). **No moverlo al portátil ni a ninguna
+máquina de Miguel.** Si la plataforma cambia, la activación es
+inmediata: fijar `ENLACE_BIND=100.64.0.20` (la dirección tailnet de
+la VM) en `enlace-server.env` y reinstalar con `install.sh`; el
+endpoint de la app será `ws://100.64.0.20:8787/enlace`.
+
+Mientras tanto, la primera prueba de F1 en el A059 se hace en **modo
+presencia local** de la app (sin endpoint configurado: presencia y
+latidos en el propio dispositivo), hasta que el canal exista.
 
 El emparejamiento con la app, cuando el despliegue esté activo: Miguel
-introduce en la app el endpoint y el token del fichero
-`pairing-token` de la máquina anfitriona (una sola vez; la app lo
-guarda cifrado).
+introduce en la app el endpoint y el token del fichero `pairing-token`
+de esta VM (una sola vez; la app lo guarda cifrado).

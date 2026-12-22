@@ -20,10 +20,12 @@ if [ ! -f "$STATE_DIR/enlace-server.env" ]; then
     # los suyos en un sitio distinto.
     cat > "$STATE_DIR/enlace-server.env" <<EOF
 # Configuración del servidor de Enlace (ver server/README.md).
-# ENLACE_BIND: dirección de escucha. 127.0.0.1 = solo local (sin
-# despliegue en la tailnet todavía; ver el estado del despliegue en
-# el README). Al decidir el alojamiento se pone aquí la dirección
-# Tailscale de la máquina que aloje el servidor.
+# ENLACE_BIND: dirección de escucha. 127.0.0.1 = solo local: el
+# despliegue en la tailnet está aparcado porque el cliente Tailscale
+# de esta VM no acepta entrantes (decisión y detalle en el README).
+# Si la plataforma lo permite, aquí irá 100.64.0.20 (la dirección
+# tailnet de la VM; el backend es siempre el de Astel, nunca una
+# máquina de Miguel).
 ENLACE_BIND=127.0.0.1
 ENLACE_PORT=8787
 ENLACE_TOKEN_FILE=$STATE_DIR/pairing-token
