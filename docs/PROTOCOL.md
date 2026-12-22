@@ -329,16 +329,23 @@ del proceso de test — que antes tendía `adb forward`. Raíles:
 
 - Solo paquetes de la flota (`com.marodriguezd.*`); el único
   argumento es `package`.
-- La app **descubre** el puerto en el dispositivo: procesos del
-  paquete (`pidof`), sus oyentes loopback (`ss -ltnp`), y
-  **verifica** cada candidato hablando con él — debe responder
-  como servicio VM de Dart — antes de conectar el socket. Si `ss`
-  no puede atribuir los oyentes (bajo la identidad shell no se
-  pueden leer los `/proc/<pid>/fd` de otras apps y sus sockets
+- La app **descubre** el endpoint (host loopback — `127.0.0.1` o
+  `::1` — y puerto) en el dispositivo: procesos del paquete
+  (`pidof`), sus oyentes loopback (`ss -ltnp`), y **verifica**
+  cada candidato con una sonda antes de conectar el socket. Si
+  `ss` no puede atribuir los oyentes (bajo la identidad shell no
+  se pueden leer los `/proc/<pid>/fd` de otras apps y sus sockets
   vuelven sin dueño), el respaldo es el **anuncio del propio
   proceso**: el servicio VM publica su URI en el logcat al
-  arrancar y `logcat --pid` ata ese anuncio al proceso exacto;
-  el puerto anunciado pasa por la misma sonda antes de aceptarse.
+  arrancar y `logcat --pid` ata ese anuncio al proceso exacto.
+  La atribución la dan `ss`/`logcat`; la sonda solo exige que en
+  el endpoint atribuido responda un servidor HTTP como lo hace el
+  servicio VM (pide el RPC `getVM`), reintentando unas veces
+  porque el anuncio puede preceder en un suspiro a que el socket
+  acepte. (La primera sonda pedía marcas de identidad en un
+  `GET /` y falló contra un servicio real anunciado: su página de
+  aterrizaje no se autonombra. Corregido en dispositivo el
+  22 dic 2026.)
 - Sin destino a petición, sin otros hosts, sin túnel TCP
   genérico: si el uso no está en el catálogo de puentes, no se
   abre nada.

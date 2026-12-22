@@ -115,6 +115,9 @@ class EnlaceService : Service() {
             shizukuReady = { ShizukuGate.isReady() },
             resolver = com.marodriguezd.enlace.executor.ShellVmServiceResolver(
                 runner = shellRunner,
+                probeObservation = {
+                    com.marodriguezd.enlace.executor.SocketVmServiceProbe.lastObservation
+                },
                 probe = com.marodriguezd.enlace.executor.SocketVmServiceProbe::verify,
             ),
             connector = com.marodriguezd.enlace.executor.SocketBridgeConnector(),

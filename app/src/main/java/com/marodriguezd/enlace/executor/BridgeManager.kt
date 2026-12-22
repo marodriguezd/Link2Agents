@@ -49,9 +49,9 @@ class BridgeManager(
         fun close()
     }
 
-    /** Opens the byte transport to a resolved loopback port. */
+    /** Opens the byte transport to a resolved loopback endpoint. */
     fun interface BridgeConnector {
-        fun connect(port: Int): Endpoint
+        fun connect(host: String, port: Int): Endpoint
     }
 
     private class Bridge(
@@ -59,6 +59,7 @@ class BridgeManager(
         val session: Any,
         val use: String,
         val packageName: String,
+        val host: String,
         val port: Int,
         val counterpart: String,
         val endpoint: Endpoint,
@@ -126,15 +127,15 @@ class BridgeManager(
             reject("ya hay un puente activo en esta sesión")
             return
         }
-        val port = when (val resolved = resolver.resolve(pkg)) {
-            is VmServiceResolver.Result.Found -> resolved.port
+        val (host, port) = when (val resolved = resolver.resolve(pkg)) {
+            is VmServiceResolver.Result.Found -> resolved.host to resolved.port
             is VmServiceResolver.Result.Rejected -> {
                 reject(resolved.reason)
                 return
             }
         }
-        val endpoint = runCatching { connector.connect(port) }.getOrElse {
-            reject("no se pudo conectar con 127.0.0.1:$port: ${it.message}")
+        val endpoint = runCatching { connector.connect(host, port) }.getOrElse {
+            reject("no se pudo conectar con $host:$port: ${it.message}")
             return
         }
         val bridge = Bridge(
@@ -142,6 +143,7 @@ class BridgeManager(
             session = session,
             use = use,
             packageName = pkg,
+            host = host,
             port = port,
             counterpart = counterpart,
             endpoint = endpoint,
@@ -157,7 +159,7 @@ class BridgeManager(
                 op = use,
                 summary = "package=$pkg port=$port",
                 ok = true,
-                detail = "puente abierto al servicio VM de $pkg (127.0.0.1:$port, verificado)",
+                detail = "puente abierto al servicio VM de $pkg ($host:$port, verificado)",
             ),
         )
         send(ackJson(bridgeId, ok = true, port = port, detail = "puente abierto"))
@@ -336,7 +338,7 @@ class BridgeManager(
  */
 fun interface VmServiceResolver {
     sealed interface Result {
-        data class Found(val port: Int) : Result
+        data class Found(val host: String, val port: Int) : Result
         data class Rejected(val reason: String) : Result
     }
 
@@ -346,19 +348,24 @@ fun interface VmServiceResolver {
 /**
  * The [VmServiceResolver] for `vm_service_tunnel`, over shell
  * identity: the package's process ids (`pidof`), its loopback
- * listeners (`ss -ltnp`), and a protocol probe of each candidate —
- * the port is accepted only when the socket behind it answers as
- * a Dart VM service. When `ss` cannot attribute the listeners
- * (the shell identity cannot read other apps' /proc/<pid>/fd, so
- * their sockets come back ownerless), the fallback is the VM
- * service's own startup announcement in the process's logcat
- * (`logcat --pid`): attribution by the process itself, still
- * gated by the same probe. Pure parsing + injected probe:
+ * listeners (`ss -ltnp`), and a probe of each candidate.
+ * Attribution is what `ss`/`logcat` provide; the probe only
+ * demands an HTTP speaker at the attributed endpoint. When `ss`
+ * cannot attribute the listeners (the shell identity cannot read
+ * other apps' /proc/<pid>/fd, so their sockets come back
+ * ownerless), the fallback is the VM service's own startup
+ * announcement in the process's logcat (`logcat --pid`):
+ * attribution by the process itself, still gated by the same
+ * probe (with retries: the announcement can precede the accepting
+ * socket by a breath). Pure parsing + injected probe:
  * unit-testable.
  */
 class ShellVmServiceResolver(
     private val runner: ShellRunner,
-    private val probe: (Int) -> Boolean,
+    private val announceProbeAttempts: Int = 4,
+    private val announceProbeDelayMs: Long = 700,
+    private val probeObservation: () -> String = { "" },
+    private val probe: (String, Int) -> Boolean,
 ) : VmServiceResolver {
 
     override fun resolve(packageName: String): VmServiceResolver.Result {
@@ -372,12 +379,12 @@ class ShellVmServiceResolver(
             )
         }
         val ssResult = runner.run(Commands.listeningSockets())
-        var unverifiedCandidates: List<Int> = emptyList()
+        var unverifiedCandidates: List<Pair<String, Int>> = emptyList()
         if (ssResult.ok) {
             val candidates = parseLoopbackListeners(ssResult.stdout, pids)
-            val verified = candidates.firstOrNull { probe(it) }
+            val verified = candidates.firstOrNull { (host, port) -> probe(host, port) }
             if (verified != null) {
-                return VmServiceResolver.Result.Found(verified)
+                return VmServiceResolver.Result.Found(verified.first, verified.second)
             }
             unverifiedCandidates = candidates
         }
@@ -393,25 +400,40 @@ class ShellVmServiceResolver(
             val log = runner.run(Commands.vmServiceLog(pid))
             if (log.ok) {
                 logLines += if (log.stdout.isBlank()) 0 else log.stdout.lines().size
-                parseAnnouncedPort(log.stdout)
+                parseAnnouncedEndpoint(log.stdout)
             } else {
                 null
             }
         }
         if (announced != null) {
-            return if (probe(announced)) {
-                VmServiceResolver.Result.Found(announced)
+            val (host, port) = announced
+            // El anuncio puede preceder en un suspiro a que el socket
+            // acepte: la sonda reintenta unas veces antes de rendirse.
+            var verified = false
+            for (attempt in 1..announceProbeAttempts) {
+                if (probe(host, port)) {
+                    verified = true
+                    break
+                }
+                if (attempt < announceProbeAttempts && announceProbeDelayMs > 0) {
+                    Thread.sleep(announceProbeDelayMs)
+                }
+            }
+            return if (verified) {
+                VmServiceResolver.Result.Found(host, port)
             } else {
+                val seen = probeObservation().takeIf { it.isNotBlank() }
+                    ?.let { " · la sonda vio: $it" } ?: ""
                 VmServiceResolver.Result.Rejected(
-                    "el servicio VM que $packageName anuncia (puerto $announced) " +
-                        "no respondió a la sonda",
+                    "el servicio VM que $packageName anuncia ($host:$port) " +
+                        "no respondió a la sonda$seen",
                 )
             }
         }
         if (unverifiedCandidates.isNotEmpty()) {
             return VmServiceResolver.Result.Rejected(
                 "ningún oyente de $packageName respondió como servicio VM de Dart " +
-                    "(candidatos: ${unverifiedCandidates.joinToString()})",
+                    "(candidatos: ${unverifiedCandidates.joinToString { it.second.toString() }})",
             )
         }
         val ssNote = if (ssResult.ok) {
@@ -434,30 +456,38 @@ class ShellVmServiceResolver(
     }
 
     companion object {
-        private val LOCAL_REGEX = Regex("""(?:127\.0\.0\.1|\[::1\]):(\d+)""")
+        private val LOCAL_REGEX = Regex("""(?:(127\.0\.0\.1)|\[::1\]):(\d+)""")
         private val PID_REGEX = Regex("""pid=(\d+)""")
         private val ANNOUNCE_REGEX =
-            Regex("""listening on http://(?:127\.0\.0\.1|\[::1\]):(\d+)""")
+            Regex("""listening on http://(127\.0\.0\.1|\[::1\]):(\d+)""")
 
-        /** Loopback listener ports owned by [pids], from `ss -ltnp` output. */
-        fun parseLoopbackListeners(ssOutput: String, pids: Set<Int>): List<Int> =
+        /** Loopback listener endpoints (host, port) owned by [pids]. */
+        fun parseLoopbackListeners(
+            ssOutput: String,
+            pids: Set<Int>,
+        ): List<Pair<String, Int>> =
             ssOutput.lineSequence()
                 .filter { it.contains("LISTEN") }
                 .mapNotNull { line ->
-                    val port = LOCAL_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                    val match = LOCAL_REGEX.find(line) ?: return@mapNotNull null
+                    val host = match.groupValues[1].ifEmpty { "::1" }
+                    val port = match.groupValues[2].toIntOrNull()
                         ?: return@mapNotNull null
                     val pid = PID_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()
                         ?: return@mapNotNull null
-                    if (pid in pids) port else null
+                    if (pid in pids) host to port else null
                 }
                 .distinct()
-                .sorted()
+                .sortedBy { it.second }
                 .toList()
 
-        /** The last VM-service announcement port in a pid's logcat, if any. */
-        fun parseAnnouncedPort(logcatOutput: String): Int? =
-            ANNOUNCE_REGEX.findAll(logcatOutput)
-                .lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+        /** The last VM-service announcement endpoint in a pid's logcat. */
+        fun parseAnnouncedEndpoint(logcatOutput: String): Pair<String, Int>? {
+            val match = ANNOUNCE_REGEX.findAll(logcatOutput).lastOrNull() ?: return null
+            val host = match.groupValues[1].removeSurrounding("[", "]")
+            val port = match.groupValues[2].toIntOrNull() ?: return null
+            return host to port
+        }
 
         /** What `ss` actually showed — the rejection detail is the only
          *  window into on-device discovery, so it carries the counts. */
@@ -472,36 +502,59 @@ class ShellVmServiceResolver(
 }
 
 /**
- * The production probe: a minimal HTTP GET against the candidate
- * port; the Dart VM service's answer names itself. Anything else —
- * another server, a dead socket — is not a bridge target.
+ * The production probe. Attribution already happened upstream —
+ * the endpoint is the package's own socket (`ss`) or the address
+ * its own process announced (logcat) — so the probe only demands
+ * that something there speaks HTTP like the VM service does: it
+ * asks for the `getVM` RPC and accepts an HTTP answer (the VM
+ * service's JSON names the VM; any HTTP speaker at the announced
+ * address is the announced service). What it saw is kept in
+ * [lastObservation]: rejection details carry it, because on a real
+ * device that glimpse is the difference between a diagnosis and a
+ * guess. (First version demanded identity markers in a `GET /`
+ * answer and failed against a real, announced service whose
+ * landing page is not self-naming — device run, 22 Dec 2026.)
  */
 object SocketVmServiceProbe {
     private val MARKERS = listOf("dart vm", "vm_service", "observatory")
 
-    fun verify(port: Int): Boolean = runCatching {
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress("127.0.0.1", port), 1_500)
-            socket.soTimeout = 1_500
-            socket.getOutputStream().write("GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
-            socket.getOutputStream().flush()
-            val buffer = ByteArray(4_096)
-            val read = socket.getInputStream().read(buffer)
-            if (read <= 0) {
-                false
-            } else {
-                val head = String(buffer, 0, read, Charsets.UTF_8).lowercase()
-                MARKERS.any { it in head }
+    /** What the last probe actually saw, for rejection details. */
+    @Volatile
+    var lastObservation: String = ""
+        private set
+
+    fun verify(host: String, port: Int): Boolean {
+        val result = runCatching {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(host, port), 1_500)
+                socket.soTimeout = 1_500
+                val out = socket.getOutputStream()
+                out.write("GET /getVM HTTP/1.0\r\nHost: $host\r\n\r\n".toByteArray())
+                out.flush()
+                val buffer = ByteArray(4_096)
+                val read = socket.getInputStream().read(buffer)
+                if (read <= 0) {
+                    lastObservation = "$host:$port aceptó la conexión pero no respondió"
+                    false
+                } else {
+                    val head = String(buffer, 0, read, Charsets.UTF_8)
+                    lastObservation = head.replace(Regex("\\s+"), " ").trim().take(90)
+                    head.startsWith("HTTP/") || MARKERS.any { it in head.lowercase() }
+                }
             }
         }
-    }.getOrDefault(false)
+        return result.getOrElse {
+            lastObservation = "$host:$port: ${it.message ?: it.javaClass.simpleName}"
+            false
+        }
+    }
 }
 
 /** The production connector: a plain TCP socket to the phone's own loopback. */
 class SocketBridgeConnector : BridgeManager.BridgeConnector {
-    override fun connect(port: Int): BridgeManager.Endpoint {
+    override fun connect(host: String, port: Int): BridgeManager.Endpoint {
         val socket = Socket()
-        socket.connect(InetSocketAddress("127.0.0.1", port), 3_000)
+        socket.connect(InetSocketAddress(host, port), 3_000)
         return object : BridgeManager.Endpoint {
             override val input: InputStream get() = socket.getInputStream()
             override val output: OutputStream get() = socket.getOutputStream()
