@@ -33,12 +33,14 @@ is the design's price for per-chunk verification, not a bug —
 but it decides where bulk bytes may travel:
 
 - **Authorized exception (the device owner's call, 22 Dec
-  2026):** transferring a *large APK* may ride the ADB bridge as
-  a **dumb pipe** — bytes only. Everything else — discovery,
-  launch, grants, the tunnel, verification, history — goes
-  through Enlace. The exception is for bulk transfer, never for
-  control: if a step decides or verifies something, it is an
-  Enlace operation.
+  2026, 20:30):** ADB may be used **only to transfer/install
+  the APK file** when a measured channel upload would take
+  hours — the case in point is a 329 MB test APK (~100 min at
+  the measured rate). Bytes only, as a **dumb pipe**: launch,
+  the tunnel, logcat and the test session remain Enlace-only,
+  and **if the channel upload measures viable, the exception is
+  not used**. If a step decides or verifies something, it is an
+  Enlace operation, never an ADB one.
 - Small APKs and every other operation stay on the channel;
   uploads there are idempotent (a lost chunk ack is resent, the
   phone re-acks without rewriting, the final SHA-256 rules).
