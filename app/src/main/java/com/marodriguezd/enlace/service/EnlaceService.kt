@@ -42,6 +42,7 @@ class EnlaceService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            ServiceRunState.setShouldRun(this, false)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -205,6 +206,7 @@ class EnlaceService : Service() {
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
 
         fun start(context: Context) {
+            ServiceRunState.setShouldRun(context, true)
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, EnlaceService::class.java).setAction(ACTION_START),
@@ -212,6 +214,7 @@ class EnlaceService : Service() {
         }
 
         fun stop(context: Context) {
+            ServiceRunState.setShouldRun(context, false)
             context.stopService(Intent(context, EnlaceService::class.java))
         }
     }

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.marodriguezd.enlace.config.BatteryExemption
 import com.marodriguezd.enlace.config.EnlaceConfig
 import com.marodriguezd.enlace.config.TokenStore
 import com.marodriguezd.enlace.presence.PresenceProbe
@@ -60,6 +61,9 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    /** Refreshed on every resume: the exemption is granted in system settings. */
+    private var batteryExempt by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -70,14 +74,19 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             EnlaceTheme {
-                MainScreen()
+                MainScreen(batteryExempt = batteryExempt)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        batteryExempt = BatteryExemption.isExempt(this)
     }
 }
 
 @Composable
-private fun MainScreen() {
+private fun MainScreen(batteryExempt: Boolean) {
     val context = LocalContext.current
     val config = remember { EnlaceConfig(context) }
     val tokenStore = remember { TokenStore(context) }
@@ -212,6 +221,22 @@ private fun MainScreen() {
                         "salvo como primer mensaje del canal, hacia la VM.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (batteryExempt) {
+                    Text("Batería: exenta de optimización (el sistema no matará el servicio)")
+                } else {
+                    Text(
+                        "Batería: con optimización — el sistema puede matar el " +
+                            "servicio entre pasadas.",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(BatteryExemption.requestIntent(context))
+                        },
+                    ) {
+                        Text("Eximir de la optimización de batería")
+                    }
+                }
             }
         }
 
