@@ -1,0 +1,103 @@
+---
+name: flutter-runner-over-enlace
+description: Run Flutter integration tests (the flutter test runner leg) with the Android device reached through Enlace instead of ADB — the shadow-SDK adb adapter pattern, the debug trampoline that starts the Dart VM service, the measured channel throughput, and the one authorized exception (bulk APK transfer may ride ADB as a dumb pipe). Use when wiring a Flutter project's test harness to an Enlace channel, or when a VM service tunnel open is rejected.
+---
+
+# Flutter runner over Enlace
+
+How a Flutter test harness reaches the device through Enlace
+(Link2Agents) instead of ADB: what the channel carries, what it
+costs, and the two patterns that make the stock Flutter tooling
+work against it. Everything marked *proven* was measured on a
+real device (Nothing Phone 3a) on 22 Dec 2026; the wire details
+live in `docs/PROTOCOL.md` («Puentes de flujo»), which wins over
+this summary.
+
+## What goes through Enlace
+
+Discovery, launch, permission grants, the screen, the visible
+history — and the **VM service tunnel** (`vm_service_tunnel`,
+`DeviceSession.open_vm_tunnel(package)`), which replaces
+`adb forward` for the Dart VM service channel: the client opens
+a local TCP listener and the runner talks to it as if a forward
+existed. One bridge per session, windowed flow, opens and closes
+recorded on the phone. *Proven*: a `getVM` RPC crossed the
+bridge whole and answered with its `"type":"VM"` JSON.
+
+## The measured cost: plan transfers around it
+
+The channel's effective upload throughput is **~56 KB/s**
+(ack-per-chunk with idempotent resends over the WebSocket). A
+86 MB debug APK took ~25–30 minutes to upload over Wi-Fi. That
+is the design's price for per-chunk verification, not a bug —
+but it decides where bulk bytes may travel:
+
+- **Authorized exception (the device owner's call, 22 Dec
+  2026):** transferring a *large APK* may ride the ADB bridge as
+  a **dumb pipe** — bytes only. Everything else — discovery,
+  launch, grants, the tunnel, verification, history — goes
+  through Enlace. The exception is for bulk transfer, never for
+  control: if a step decides or verifies something, it is an
+  Enlace operation.
+- Small APKs and every other operation stay on the channel;
+  uploads there are idempotent (a lost chunk ack is resent, the
+  phone re-acks without rewriting, the final SHA-256 rules).
+
+## Pattern 1: the debug trampoline (proven)
+
+A Flutter app launched bare — launcher icon or a plain
+`launch_app` — does **not** start its Dart VM service. The
+service is switched on by the debugging launch context: the
+intent extras the Flutter tool sends with `am start`, read by
+the embedding's `FlutterShellArgs`. A test app that must be
+reachable by the runner therefore carries its own debug launch:
+
+- A tiny trampoline activity is the LAUNCHER activity; it
+  relaunches the real `FlutterActivity` with the extras and
+  finishes.
+- Extras that matter: **`vm-service-port`** as an **int** extra
+  (a fixed, known port — discovery and the runner both stop
+  guessing) and **`disable-service-auth-codes`** as a boolean
+  extra (the service then serves a **tokenless** URI:
+  `ws://127.0.0.1:<port>/ws`, and `/getVM` answers in the
+  clear). `enable-checked-mode` and `verify-entry-points`
+  (booleans) complete the tool's usual set.
+- With auth codes left on, the service only serves under its
+  token path and redirects `/` there; the token lives only in
+  the service's own logcat announcement. Prefer tokenless in
+  test builds.
+
+## Pattern 2: the shadow-SDK adb adapter (first consumer building)
+
+The Flutter tool does not speak Enlace; it looks for `adb`
+inside the Android SDK (`$ANDROID_HOME/platform-tools/adb`) and
+drives the device with it. The adapter pattern leaves the tool
+untouched:
+
+- Build a **shadow SDK**: a directory that mirrors the real SDK
+  (symlinks) except `platform-tools/adb`, which is a shim.
+- The shim translates the tool's adb vocabulary into Enlace:
+  device listing from the channel's presence, installs through
+  the catalog (or the dumb-pipe exception above), `am` shell
+  calls to the named operations, and `adb forward` to
+  `open_vm_tunnel`'s local listener.
+- Run the tool with `ANDROID_HOME` pointed at the shadow SDK.
+
+Status: this pattern is being implemented by its first consumer
+(a production Flutter harness migrating its runner leg off ADB);
+this skill will absorb its measured results as they land. The
+tunnel and trampoline it stands on are already proven.
+
+## Discovery, briefly
+
+On-device discovery of the VM service endpoint has three routes
+(shell identity cannot attribute other apps' sockets in `ss`,
+and the logcat announcement is ephemeral): attributed `ss`
+listeners → the process's own logcat announcement → a sweep of
+unattributed loopback listeners demanding VM identity (the
+`getVM` answer names itself; the probe follows the auth-code
+redirect). All behind the same gates: fleet package, process
+alive, Shizuku ready. A rejected open explains itself in its
+`detail` — read it before theorizing; the failure modes and
+their readings are in the house notes of the channel's
+operators and in `docs/PROTOCOL.md`.

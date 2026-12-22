@@ -101,5 +101,6 @@ in that file.)
   reference server, systemd units, `install.sh`).
 - `ops/` — `catalog.json` and the TypeScript SDK (`ops/ts/`).
 - `docs/` — protocol, design notes, dependency record.
-- `skills/` — the vendored skills set for this stack, with
-  provenance and licenses in `skills/PROVENANCE.md`.
+- `skills/` — the vendored skills set for this stack, plus
+  house-authored skills (marked as such), with provenance and
+  licenses in `skills/PROVENANCE.md`.
