@@ -231,6 +231,14 @@ plataforma cazada aquí: la credencial del proxy de sesión
 estable para el proxy de la tailnet (3130) es la credencial larga de
 los `gradle.properties` — `install.sh` la toma de
 `~/.gradle-enlace/gradle.properties`.
+- **Firma de las builds de dispositivo**: la clave debug por
+  defecto de Gradle vive en el home de la celda y muere con ella
+  (un reemplazo dejó la app inactualizable el 22 dic 2026; balance
+  en `docs/verificacion-f2-2026-12-22.md`). Las builds que vayan
+  al A059 se re-firman siempre, tras `assembleDebug`, con el
+  keystore fijado `~/workspace/enlace-signing/debug.keystore`
+  (alias `androiddebugkey`) usando el `apksigner` del SDK; así
+  las actualizaciones conservan datos y emparejamiento.
 
 ## 5. Stack fijado
 
