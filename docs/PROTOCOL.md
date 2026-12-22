@@ -1,27 +1,67 @@
 # Protocolo del canal Enlace (F1)
 
-Transporte: WebSocket saliente desde la app hacia la VM de Astel, a través de
-Tailscale. La app reconecta sola con backoff exponencial (5 s → 60 s,
-`BackoffPolicy`). Todos los mensajes son JSON en texto.
+## Quién escucha y quién marca (inversión del 22 dic 2026)
 
-## Emparejamiento
+Diseño original: la app marcaba hacia un servidor en la VM de Astel.
+Ese diseño chocó con un hecho de plataforma verificado en la doc del
+conector Tailscale de Muse: **el cliente Tailscale de la VM es de
+solo salida** — «joins as a client only; it makes outgoing connections
+and accepts none, hosts nothing» —, así que el móvil nunca podría
+entrar a la VM. El A059, en cambio, es un nodo Tailscale completo y sí
+acepta entrantes (el puente ADB ya funcionaba así: la VM salía hacia
+el móvil).
 
-- Miguel introduce **una vez** en la app: el endpoint (`ws://<ip-tailscale-vm>:<puerto>/enlace`)
-  y un token compartido con el servidor de la VM.
-- El token se guarda cifrado con Android Keystore (`TokenStore`) en el
-  almacenamiento privado de la app. Nunca va en el repo, en logs ni en
-  mensajes que no sean el frame de autenticación.
-- **Primer frame tras cada conexión** (si el servidor lo rechaza, cierra):
+Por propuesta de Miguel (22 dic 2026, 10:40: «¿Y no se podría entonces
+que sea mi propio móvil?»), **el canal se invierte**, con el patrón del
+modo tailnet de Buddy:
+
+- **La app es el servidor:** Enlace escucha WebSocket **solo en la
+  dirección Tailscale del propio teléfono** (la descubre en tiempo de
+  ejecución entre sus interfaces, en el rango 100.64.0.0/10; nunca en
+  0.0.0.0: sin superficie en la LAN ni en internet). Puerto **8787**,
+  ruta **`/enlace`**.
+- **Astel es el cliente:** su extremo marca hacia
+  `ws://<ip-tailscale-del-A059>:8787/enlace` como conexión saliente,
+  que es justo lo que su VM sí puede hacer, con reconexión y backoff
+  exponencial (5 s → 60 s; la lógica `BackoffPolicy` pasa al cliente).
+- Tailscale sigue siendo el único transporte (decisión A) y el
+  alojamiento no depende de ninguna máquina de escritorio de Miguel
+  (decisión de estabilidad del 22 dic 2026): el backend del canal es
+  el propio dispositivo servido.
+
+Si Tailscale está caído o el teléfono no tiene dirección tailnet, el
+oyente queda apagado y la app sigue en **modo presencia local**
+(presencia y latidos visibles en el propio dispositivo).
+
+## Emparejamiento: tokens por contraparte
+
+Patrón Buddy: no hay un token único del canal, sino **un token por
+contraparte**, revocable por separado desde la app.
+
+- Miguel crea en la app una contraparte (p. ej. «VM de Astel») y la
+  app genera su token; ese valor se copia **una vez** al extremo de
+  Astel, que lo guarda en su directorio de estado (0600, fuera del
+  repo). En la app, los tokens se guardan cifrados con Android
+  Keystore (`TokenStore`); nunca van en el repo ni en logs.
+- **Primer frame tras cada conexión** (si el servidor lo rechaza,
+  cierra con 1008):
 
 ```json
-{"type":"auth","token":"<token>","device":"Nothing A059","app":"Enlace","appVersion":"0.1.0"}
+{"type":"auth","token":"<token-de-la-contraparte>","client":"Astel VM","clientVersion":"0.1.0"}
 ```
 
-## Latido (cada 30 s, app → VM)
+La app registra qué contraparte se conectó y cuándo. Revocar una
+contraparte en la app corta su acceso desde ese momento.
+
+## Presencia (app → Astel, cada 30 s mientras haya conexión)
+
+Tras la autenticación, la app envía enseguida un frame de presencia y
+lo repite cada 30 s mientras el cliente siga conectado. Es el mismo
+contenido que el latido del diseño original, con el tipo cambiado:
 
 ```json
 {
-  "type": "heartbeat",
+  "type": "presence",
   "ts": 1766000000000,
   "device": "Nothing A059",
   "appVersion": "0.1.0",
@@ -35,68 +75,71 @@ Tailscale. La app reconecta sola con backoff exponencial (5 s → 60 s,
 ```
 
 `foregroundApp` se omite si el acceso de uso no está concedido;
-`shizukuPackage` se omite si Shizuku no está instalado. En F1 la detección
-de Shizuku es de **presencia** (paquete instalado); el enlace con su binder
-es F2.
+`shizukuPackage` se omite si Shizuku no está instalado. En F1 la
+detección de Shizuku es de **presencia** (paquete instalado); el enlace
+con su binder es F2.
+
+Astel puede pedir la presencia en cualquier momento con
+`{"type":"presence_request"}` y la app responde con un frame de
+presencia inmediato. **Astel responde a cada frame de presencia con
+un `{"type":"ack","ts":<epoch ms>}`** (vale cualquier otro frame suyo
+como prueba de vida): el `ack` cambia de dirección respecto al diseño
+original, porque quien emite el pulso ahora es la app.
 
 ## Stay alive bidireccional (idea de Miguel, 22 dic 2026 00:46)
 
-Ningún extremo se fía de que el otro sigue vivo: ambos pinguean y ambos
-vigilan, con un **umbral de silencio de ~5 minutos** — el mismo principio
-que el modo vigilante de la flota, dentro del canal.
+Ningún extremo se fía de que el otro sigue vivo: ambos emiten y ambos
+vigilan, con un **umbral de silencio de ~5 minutos** — el mismo
+principio que el modo vigilante de la flota, dentro del canal. Con la
+inversión, las direcciones quedan así:
 
-- **La app → la VM:** el latido de arriba, cada 30 s.
-- **La VM → la app:** el servidor debe responder a cada latido con un
-  `{"type":"ack","ts":<epoch ms>}` (vale cualquier otro frame suyo como
-  prueba de vida). Responder es obligatorio: un servidor que no responde
-  es, a efectos de la app, un servidor parado.
-- **Vigilancia en la app (implementada en F1, `LivenessWatchdog`):** si el
-  canal está conectado y no llega ningún frame en 5 min (contados desde el
-  último frame, o desde la apertura de la conexión si aún no llegó
-  ninguno), la app lo señala en el dispositivo (registro, notificación y
-  aviso en la pantalla de estado) y fuerza una reconexión.
-- **Vigilancia en la VM (a implementar con el servidor):** si no llega
-  ningún latido en 5 min, el dispositivo se presume caído o sin red y así
-  debe constar en los reportes de la flota; al volver un latido, consta la
-  recuperación.
-- **Verificable:** la app muestra y registra la hora del último latido
-  enviado y de la última respuesta recibida; «se están haciendo cosas» se
-  comprueba mirando esos dos relojes, no creyendo a nadie.
+- **La app → Astel:** el frame de presencia de arriba, cada 30 s
+  mientras haya un cliente conectado.
+- **Astel → la app:** el `ack` a cada presencia (y cualquier frame de
+  órdenes o sondeo vale igual como prueba de vida).
+- **Vigilancia en la app (`LivenessWatchdog`, sobre el silencio
+  entrante):** si un cliente está conectado y no llega ningún frame
+  suyo en 5 min (desde el último frame, o desde la conexión si aún no
+  llegó ninguno), la app lo señala en el dispositivo (registro,
+  notificación y aviso en la pantalla de estado). Un servidor no
+  puede detectar a un cliente que nunca se conecta: si Astel no está,
+  simplemente no hay sesión, y eso consta en el registro como ausencia
+  de conexiones.
+- **Vigilancia en Astel (cliente Python):** si con la conexión abierta
+  dejan de llegar presencias durante 5 min, o la conexión cae y los
+  reintentos con backoff no la recuperan, el dispositivo se presume
+  caído o sin red y así consta en los reportes de la flota; cuando la
+  presencia vuelve, consta la recuperación. La lógica es la
+  `SilenceTracker` ya probada en la implementación de referencia.
+- **Verificable:** la app muestra y registra la hora de la última
+  presencia enviada y del último frame recibido de cada contraparte;
+  «se están haciendo cosas» se comprueba mirando esos relojes, no
+  creyendo a nadie.
 
-## Servidor (VM de Astel, implementado el 22 dic 2026)
+## El extremo de Astel y la implementación de referencia
 
-Código en `server/` (Python + uv, paquete `enlace_server`), con su
-README de explotación. Puerto **8787**, ruta WebSocket **`/enlace`**;
-escucha solo en la dirección que fije `ENLACE_BIND` (por la decisión A,
-solo Tailscale: sin superficie pública). Autentica el primer frame con
-el token de emparejamiento (comparación en tiempo constante; rechazo =
-cierre 1008), responde `ack` a cada latido, evalúa el silencio cada
-15 s y mantiene el registro de presencia en
-`~/.local/share/enlace-server/presence.json`, consultable también por
-HTTP: `GET /presence` con `Authorization: Bearer <token>` y `GET
-/health` sin token, en el mismo puerto. Corre como servicio systemd
-supervisado (`server/install.sh`, `Restart=always`).
-
-⚠️ **Despliegue en la tailnet aparcado por plataforma** (decisión de
-Miguel, 22 dic 2026): el servidor vive en el backend propio de Astel
-(esta VM) — la opción de alojarlo en el portátil de Miguel quedó
-rechazada —, pero el cliente Tailscale de la VM es de solo salida y no
-acepta conexiones entrantes, así que hoy el móvil no puede entrar. El
-servicio queda verificado y corriendo en local
-(`ENLACE_BIND=127.0.0.1`); si la plataforma acepta entrantes, se activa
-fijando el bind a la dirección tailnet de la VM (100.64.0.20).
-Detalle en `server/README.md`.
+El extremo de Astel es un **cliente Python** que reutiliza el paquete
+de `server/`: el registro de presencia (que pasa a alimentarse de los
+frames que recibe) y la lógica de viveza, ya probados. El **servidor
+Python del PR #7 queda como implementación de referencia** del
+protocolo (verificada con cliente falso: auth, ack, presencia,
+silencio y recuperación) y como posible anfitrión el día que el
+Tailscale de Muse acepte entrantes; no es el despliegue actual.
 
 ## Órdenes (F2, aún no implementadas)
 
-En F1 la app solo registra los mensajes entrantes en su registro visible.
-En F2 las órdenes serán un conjunto cerrado de operaciones
-(instalar/desinstalar, lanzar, permisos, shell, capturas), cada una quedará
-en el historial visible de la app, y lo que quede fuera de la lista cerrada
-no se ejecutará. Desinstalar apps ajenas a la flota o borrar datos:
-excluido o con confirmación en pantalla. Sin root; sin reset de fábrica.
+En F1 la app solo registra los mensajes entrantes en su registro
+visible. En F2 las órdenes viajarán de Astel a la app por esta misma
+conexión (cliente → servidor) y serán un conjunto cerrado de
+operaciones (instalar/desinstalar, lanzar, permisos, shell,
+capturas), cada una quedará en el historial visible de la app, y lo
+que quede fuera de la lista cerrada no se ejecutará. Desinstalar apps
+ajenas a la flota o borrar datos: excluido o con confirmación en
+pantalla. Sin root; sin reset de fábrica.
 
 ## Parada
 
-Detener el servicio desde la app o desde su notificación corta el canal y
-el wake lock al instante. Revocar Shizuku corta el ejecutor (F2).
+Detener el servicio desde la app o desde su notificación cierra el
+oyente y corta el canal al instante. Revocar Shizuku corta el ejecutor
+(F2). Revocar el token de una contraparte le corta el acceso sin
+detener el servicio.

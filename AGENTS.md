@@ -18,11 +18,14 @@
 
 ## 1. Qué es Enlace
 
-App Android nativa (Kotlin + Jetpack Compose) que vive en el A059, abre un
-**canal saliente persistente** hacia la VM de Astel por Tailscale (WebSocket
-con reconexión automática) y, a partir de F2, ejecuta dentro del móvil con
-Shizuku las operaciones de las pasadas de dispositivo. Sustituye al frágil
-puente ADB inalámbrico; ADB queda como ruta de reserva.
+App Android nativa (Kotlin + Jetpack Compose) que vive en el A059 y
+**aloja el endpoint del canal en el propio teléfono** (oyente WebSocket
+que escucha solo en su dirección Tailscale; inversión decidida por
+Miguel el 22 dic 2026, ver §6): la VM de Astel — cuyo Tailscale es de
+solo salida — marca hacia el móvil como conexión saliente, y a partir
+de F2 la app ejecuta dentro del móvil con Shizuku las operaciones de
+las pasadas de dispositivo. Sustituye al frágil puente ADB inalámbrico;
+ADB queda como ruta de reserva.
 
 **Principio rector (Miguel, 22 dic 2026 09:51): «emular al máximo y todo
 lo posible, pero con lo que sí o sí necesitamos para conectar Muse con
@@ -108,6 +111,19 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   plataforma lo permita; mientras tanto el servidor corre verificado
   en local y la primera prueba en el A059 será en modo presencia
   local. No reabrir el alojamiento sin orden suya.
+  **Inversión del canal (propuesta de Miguel, 22 dic 2026 10:40,
+  validada y adoptada como diseño el mismo día): el endpoint vive en
+  el propio A059.** La app escucha solo en su dirección Tailscale con
+  tokens por contraparte revocables (patrón del modo tailnet de
+  Buddy) y Astel marca hacia ella como conexión saliente permitida;
+  presencia y stay alive se espejan (detalle en `docs/PROTOCOL.md`).
+  El servidor Python queda como **implementación de referencia**
+  probada y posible anfitrión futuro si la plataforma acepta
+  entrantes; el extremo de Astel pasa a ser un cliente Python que
+  reutiliza su registro de presencia y su lógica de viveza. La
+  implementación del oyente en la app es la siguiente pieza de F1
+  (sustituye al `ChannelClient` saliente; el modo presencia local
+  queda como reserva cuando Tailscale esté caído).
 - **F2 — Ejecutor Shizuku:** instalar/desinstalar, lanzar, permisos, shell,
   capturas; historial visible y rieles del §2 mecanizados.
 - **F3 — Integración con el protocolo de pasadas:** la app reporta los
@@ -150,5 +166,13 @@ completamente estable, nunca previews.
   depende de que estén encendidas. Como el Tailscale de la VM hoy es de
   solo salida, el despliegue queda aparcado hasta que la plataforma
   acepte entrantes; no reabrir ni mover el servidor a máquinas suyas.
+- **El endpoint vive en el propio A059** (propuesta de Miguel, 22 dic
+  2026 10:40: «¿Y no se podría entonces que sea mi propio móvil?»):
+  precisión de la anterior — el «backend» del canal es el dispositivo
+  servido, que sí es un nodo Tailscale completo y acepta entrantes;
+  Astel se conecta saliendo, que es lo que su VM sí puede hacer. Sin
+  portátil ni máquinas de escritorio de por medio. El servidor Python
+  de la VM queda como referencia y anfitrión futuro posible. No
+  reabrir la dirección del canal sin orden suya.
 - Referencia de categoría: la app «Buddy» (F-Droid) hace de enlace entre
   agentes y el dispositivo ejecutándose en el propio móvil.
