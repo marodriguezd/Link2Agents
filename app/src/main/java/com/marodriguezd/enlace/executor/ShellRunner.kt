@@ -47,6 +47,14 @@ object Commands {
     fun installFromPath(path: String): List<String> =
         listOf("pm", "install", "-r", path)
 
+    /** Process ids of a package (bridge resolver: whose listeners to look for). */
+    fun processIds(packageName: String): List<String> =
+        listOf("pidof", packageName)
+
+    /** Listening sockets with their processes (bridge resolver). */
+    fun listeningSockets(): List<String> =
+        listOf("ss", "-ltnp")
+
     /** The named shell catalog: name → argv. No free-form shell in v1. */
     val SHELL_CATALOG: Map<String, List<String>> = mapOf(
         "device_info" to listOf(

@@ -1,0 +1,446 @@
+package com.marodriguezd.enlace.executor
+
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
+
+/**
+ * The general stream-bridge mechanism (design principle, 22 dic
+ * 2026: generality lives in the mechanism; each concrete use enters
+ * with its own name and rails — like Buddy's generic protocol with
+ * named tools).
+ *
+ * A bridge is a bidirectional byte stream between the client and a
+ * loopback endpoint **on the phone**, opened through `bridge_open`
+ * with a named use from the catalog's `bridges` section. The
+ * mechanism is parameterized by two pieces each use fixes:
+ *
+ * - a **resolver**: from the use's arguments to the concrete
+ *   loopback port. The client never names a host or a port.
+ * - a **verifier**: the endpoint must prove it speaks the expected
+ *   protocol before a single byte is bridged.
+ *
+ * The first (and so far only) use is [USE_VM_SERVICE_TUNNEL]: the
+ * Dart VM service of a fleet package's process — the wire the
+ * Flutter test runner used to get from `adb forward`. Frames are
+ * windowed (`bridge_ack` cumulative `upto`, [WINDOW] chunks max in
+ * flight), one bridge per session, idle bridges are swept, and
+ * every open and close lands in the visible [OperationHistory].
+ *
+ * Transport and resolution sit behind interfaces: unit-testable
+ * with fakes, no Android types here.
+ */
+class BridgeManager(
+    private val history: OperationHistory,
+    private val shizukuReady: () -> Boolean,
+    private val resolver: VmServiceResolver,
+    private val connector: BridgeConnector,
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+) {
+
+    /** One live connection to a loopback endpoint. */
+    interface Endpoint {
+        val input: InputStream
+        val output: OutputStream
+        fun close()
+    }
+
+    /** Opens the byte transport to a resolved loopback port. */
+    fun interface BridgeConnector {
+        fun connect(port: Int): Endpoint
+    }
+
+    private class Bridge(
+        val id: String,
+        val session: Any,
+        val use: String,
+        val packageName: String,
+        val port: Int,
+        val counterpart: String,
+        val endpoint: Endpoint,
+        val send: (String) -> Unit,
+        val openedAtMs: Long,
+    ) {
+        @Volatile var closed = false
+        @Volatile var lastActivityMs: Long = openedAtMs
+        var nextSendSeq = 0 // socket → client
+        var expectedSeq = 0 // client → socket
+        @Volatile var lastAckFromClient = -1
+        var lastAckSent = -1
+        var bytesToDevice = 0L
+        var bytesToClient = 0L
+        val writeLock = Any()
+    }
+
+    private val bridges = ConcurrentHashMap<String, Bridge>()
+    private val bridgeBySession = ConcurrentHashMap<Any, String>()
+
+    /**
+     * Handles one `bridge_open`: validates the named use and its
+     * rails, resolves and verifies the target, connects, records
+     * the attempt (accepted or rejected) and answers `bridge_ack`.
+     */
+    fun open(
+        session: Any,
+        bridgeId: String,
+        use: String,
+        args: Map<String, String>,
+        counterpart: String,
+        send: (String) -> Unit,
+    ) {
+        fun reject(reason: String) {
+            history.record(
+                OperationHistory.Entry(
+                    timestampMs = nowMs(),
+                    counterpart = counterpart,
+                    op = use.ifBlank { "bridge" },
+                    summary = "uso=$use package=${args["package"] ?: ""}".trim(),
+                    ok = false,
+                    detail = "puente rechazado: $reason",
+                ),
+            )
+            send(ackJson(bridgeId, ok = false, detail = reason))
+        }
+        if (bridgeId.isBlank() || bridgeId.length > 64) {
+            send(ackJson(bridgeId, ok = false, detail = "bridge no válido"))
+            return
+        }
+        if (use !in KNOWN_BRIDGE_USES) {
+            reject("uso de puente fuera del catálogo: $use")
+            return
+        }
+        val pkg = args["package"]?.trim().orEmpty()
+        if (!Executor.isFleetPackage(pkg)) {
+            reject("el túnel es solo para paquetes de la flota: $pkg")
+            return
+        }
+        if (!shizukuReady()) {
+            reject("Shizuku no está vivo o no concedido")
+            return
+        }
+        if (bridgeBySession.containsKey(session) || bridges.containsKey(bridgeId)) {
+            reject("ya hay un puente activo en esta sesión")
+            return
+        }
+        val port = when (val resolved = resolver.resolve(pkg)) {
+            is VmServiceResolver.Result.Found -> resolved.port
+            is VmServiceResolver.Result.Rejected -> {
+                reject(resolved.reason)
+                return
+            }
+        }
+        val endpoint = runCatching { connector.connect(port) }.getOrElse {
+            reject("no se pudo conectar con 127.0.0.1:$port: ${it.message}")
+            return
+        }
+        val bridge = Bridge(
+            id = bridgeId,
+            session = session,
+            use = use,
+            packageName = pkg,
+            port = port,
+            counterpart = counterpart,
+            endpoint = endpoint,
+            send = send,
+            openedAtMs = nowMs(),
+        )
+        bridges[bridgeId] = bridge
+        bridgeBySession[session] = bridgeId
+        history.record(
+            OperationHistory.Entry(
+                timestampMs = nowMs(),
+                counterpart = counterpart,
+                op = use,
+                summary = "package=$pkg port=$port",
+                ok = true,
+                detail = "puente abierto al servicio VM de $pkg (127.0.0.1:$port, verificado)",
+            ),
+        )
+        send(ackJson(bridgeId, ok = true, port = port, detail = "puente abierto"))
+        Thread({ pump(bridge) }, "enlace-bridge-$bridgeId").apply { isDaemon = true }.start()
+    }
+
+    /** One `bridge_data` from the client: window-checked, written, acked. */
+    fun data(session: Any, bridgeId: String, seq: Int, base64Data: String) {
+        val bridge = bridges[bridgeId] ?: return
+        if (bridge.session !== session || bridge.closed) return
+        if (seq != bridge.expectedSeq) {
+            close(bridge, notifyPeer = true, reason = "seq inesperado $seq (esperado ${bridge.expectedSeq})")
+            return
+        }
+        if (seq > bridge.lastAckSent + WINDOW) {
+            close(bridge, notifyPeer = true, reason = "ventana sobrepasada en seq $seq")
+            return
+        }
+        val bytes = runCatching { Base64.getDecoder().decode(base64Data) }.getOrNull()
+        if (bytes == null || bytes.size > MAX_CHUNK_BYTES) {
+            close(bridge, notifyPeer = true, reason = "chunk no válido")
+            return
+        }
+        val written = synchronized(bridge.writeLock) {
+            runCatching {
+                bridge.endpoint.output.write(bytes)
+                bridge.endpoint.output.flush()
+                true
+            }.getOrDefault(false)
+        }
+        if (!written) {
+            close(bridge, notifyPeer = true, reason = "el destino cerró la conexión")
+            return
+        }
+        bridge.expectedSeq += 1
+        bridge.bytesToDevice += bytes.size
+        bridge.lastActivityMs = nowMs()
+        bridge.lastAckSent = seq
+        bridge.send(ackJson(bridgeId, ok = true, upto = seq))
+    }
+
+    /** One window `bridge_ack` from the client (socket → client direction). */
+    fun ack(session: Any, bridgeId: String, upto: Int) {
+        val bridge = bridges[bridgeId] ?: return
+        if (bridge.session !== session) return
+        if (upto > bridge.lastAckFromClient) bridge.lastAckFromClient = upto
+    }
+
+    /** One `bridge_close` from the client. */
+    fun closeFromPeer(session: Any, bridgeId: String) {
+        val bridge = bridges[bridgeId] ?: return
+        if (bridge.session !== session) return
+        close(bridge, notifyPeer = false, reason = "cerrado por el cliente")
+    }
+
+    /** The session dropped: its bridges die with it, unrecorded as peer closes. */
+    fun closeSession(session: Any) {
+        val bridgeId = bridgeBySession[session] ?: return
+        bridges[bridgeId]?.let { close(it, notifyPeer = false, reason = "la sesión cayó") }
+    }
+
+    /** Closes bridges with no traffic either way for [IDLE_TIMEOUT_MS]. */
+    fun sweepIdle(now: Long) {
+        bridges.values
+            .filter { now - it.lastActivityMs > IDLE_TIMEOUT_MS }
+            .forEach { close(it, notifyPeer = true, reason = "inactividad") }
+    }
+
+    fun activeBridges(): Int = bridges.size
+
+    private fun pump(bridge: Bridge) {
+        val buffer = ByteArray(CHUNK_BYTES)
+        try {
+            while (!bridge.closed) {
+                val read = bridge.endpoint.input.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                // Window: never run more than WINDOW chunks ahead of
+                // the client's cumulative ack.
+                val seq = bridge.nextSendSeq
+                val deadline = nowMs() + ACK_WAIT_MS
+                while (seq > bridge.lastAckFromClient + WINDOW && !bridge.closed) {
+                    if (nowMs() > deadline) {
+                        close(bridge, notifyPeer = true, reason = "el cliente no acusa recibo")
+                        return
+                    }
+                    Thread.sleep(5)
+                }
+                if (bridge.closed) return
+                val chunk = buffer.copyOf(read)
+                bridge.nextSendSeq += 1
+                bridge.bytesToClient += read
+                bridge.lastActivityMs = nowMs()
+                bridge.send(
+                    JSONObject()
+                        .put("type", "bridge_data")
+                        .put("bridge", bridge.id)
+                        .put("seq", seq)
+                        .put("data", Base64.getEncoder().encodeToString(chunk))
+                        .toString(),
+                )
+            }
+        } catch (e: Exception) {
+            // A dead socket ends the bridge below, like an EOF.
+        }
+        if (!bridge.closed) {
+            close(bridge, notifyPeer = true, reason = "el destino cerró la conexión")
+        }
+    }
+
+    private fun close(bridge: Bridge, notifyPeer: Boolean, reason: String) {
+        if (bridge.closed) return
+        bridge.closed = true
+        bridges.remove(bridge.id)
+        bridgeBySession.remove(bridge.session, bridge.id)
+        runCatching { bridge.endpoint.close() }
+        val seconds = (nowMs() - bridge.openedAtMs) / 1000
+        history.record(
+            OperationHistory.Entry(
+                timestampMs = nowMs(),
+                counterpart = bridge.counterpart,
+                op = bridge.use,
+                summary = "package=${bridge.packageName} port=${bridge.port}",
+                ok = true,
+                detail = "puente cerrado ($reason): ${seconds}s, " +
+                    "${bridge.bytesToDevice} B → dispositivo, ${bridge.bytesToClient} B → cliente",
+            ),
+        )
+        if (notifyPeer) {
+            runCatching {
+                bridge.send(
+                    JSONObject()
+                        .put("type", "bridge_close")
+                        .put("bridge", bridge.id)
+                        .put("reason", reason)
+                        .toString(),
+                )
+            }
+        }
+    }
+
+    private fun ackJson(
+        bridgeId: String,
+        ok: Boolean,
+        port: Int? = null,
+        detail: String? = null,
+        upto: Int? = null,
+    ): String {
+        val json = JSONObject()
+            .put("type", "bridge_ack")
+            .put("bridge", bridgeId)
+            .put("ok", ok)
+        if (port != null) json.put("port", port)
+        if (detail != null) json.put("detail", detail)
+        if (upto != null) json.put("upto", upto)
+        return json.toString()
+    }
+
+    companion object {
+        const val USE_VM_SERVICE_TUNNEL = "vm_service_tunnel"
+        val KNOWN_BRIDGE_USES = setOf(USE_VM_SERVICE_TUNNEL)
+
+        const val WINDOW = 8
+        const val CHUNK_BYTES = 16 * 1024
+        const val MAX_CHUNK_BYTES = 32 * 1024
+        const val IDLE_TIMEOUT_MS = 120_000L
+        const val ACK_WAIT_MS = 30_000L
+    }
+}
+
+/**
+ * Resolves a named bridge use's target: from its arguments to the
+ * concrete loopback port, verifying the endpoint speaks the
+ * expected protocol. Implementations live beside this file; the
+ * manager only sees the result.
+ */
+fun interface VmServiceResolver {
+    sealed interface Result {
+        data class Found(val port: Int) : Result
+        data class Rejected(val reason: String) : Result
+    }
+
+    fun resolve(packageName: String): Result
+}
+
+/**
+ * The [VmServiceResolver] for `vm_service_tunnel`, over shell
+ * identity: the package's process ids (`pidof`), its loopback
+ * listeners (`ss -ltnp`), and a protocol probe of each candidate —
+ * the port is accepted only when the socket behind it answers as
+ * a Dart VM service. Pure parsing + injected probe: unit-testable.
+ */
+class ShellVmServiceResolver(
+    private val runner: ShellRunner,
+    private val probe: (Int) -> Boolean,
+) : VmServiceResolver {
+
+    override fun resolve(packageName: String): VmServiceResolver.Result {
+        val pidResult = runner.run(Commands.processIds(packageName))
+        val pids = pidResult.stdout.split(Regex("\\s+"))
+            .mapNotNull { it.trim().toIntOrNull() }
+            .toSet()
+        if (pids.isEmpty()) {
+            return VmServiceResolver.Result.Rejected(
+                "sin proceso en marcha para $packageName (¿app lanzada con el servicio VM?)",
+            )
+        }
+        val ssResult = runner.run(Commands.listeningSockets())
+        if (!ssResult.ok) {
+            return VmServiceResolver.Result.Rejected(
+                "no se pudo enumerar los oyentes (ss falló: código ${ssResult.exitCode})",
+            )
+        }
+        val candidates = parseLoopbackListeners(ssResult.stdout, pids)
+        if (candidates.isEmpty()) {
+            return VmServiceResolver.Result.Rejected(
+                "el proceso de $packageName no escucha en loopback (servicio VM no activo)",
+            )
+        }
+        val verified = candidates.firstOrNull { probe(it) }
+            ?: return VmServiceResolver.Result.Rejected(
+                "ningún oyente de $packageName respondió como servicio VM de Dart " +
+                    "(candidatos: ${candidates.joinToString()})",
+            )
+        return VmServiceResolver.Result.Found(verified)
+    }
+
+    companion object {
+        private val LOCAL_REGEX = Regex("""127\.0\.0\.1:(\d+)""")
+        private val PID_REGEX = Regex("""pid=(\d+)""")
+
+        /** Loopback listener ports owned by [pids], from `ss -ltnp` output. */
+        fun parseLoopbackListeners(ssOutput: String, pids: Set<Int>): List<Int> =
+            ssOutput.lineSequence()
+                .filter { it.contains("LISTEN") }
+                .mapNotNull { line ->
+                    val port = LOCAL_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                        ?: return@mapNotNull null
+                    val pid = PID_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                        ?: return@mapNotNull null
+                    if (pid in pids) port else null
+                }
+                .distinct()
+                .sorted()
+                .toList()
+    }
+}
+
+/**
+ * The production probe: a minimal HTTP GET against the candidate
+ * port; the Dart VM service's answer names itself. Anything else —
+ * another server, a dead socket — is not a bridge target.
+ */
+object SocketVmServiceProbe {
+    private val MARKERS = listOf("dart vm", "vm_service", "observatory")
+
+    fun verify(port: Int): Boolean = runCatching {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 1_500)
+            socket.soTimeout = 1_500
+            socket.getOutputStream().write("GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+            socket.getOutputStream().flush()
+            val buffer = ByteArray(4_096)
+            val read = socket.getInputStream().read(buffer)
+            if (read <= 0) {
+                false
+            } else {
+                val head = String(buffer, 0, read, Charsets.UTF_8).lowercase()
+                MARKERS.any { it in head }
+            }
+        }
+    }.getOrDefault(false)
+}
+
+/** The production connector: a plain TCP socket to the phone's own loopback. */
+class SocketBridgeConnector : BridgeManager.BridgeConnector {
+    override fun connect(port: Int): BridgeManager.Endpoint {
+        val socket = Socket()
+        socket.connect(InetSocketAddress("127.0.0.1", port), 3_000)
+        return object : BridgeManager.Endpoint {
+            override val input: InputStream get() = socket.getInputStream()
+            override val output: OutputStream get() = socket.getOutputStream()
+            override fun close() = socket.close()
+        }
+    }
+}
