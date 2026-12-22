@@ -34,6 +34,14 @@ decision. Improvements land the way everything lands here: a
 named piece, the gauntlet green, verified against the real
 device when the piece touches the device.
 
+The rule covers more than failures: **anything measurable that
+can be improved, is improved**, with the measurement as the
+evidence — measure, catch what fails or underperforms, keep
+the version that does not fail (SkillOpt as the engine). The
+standing example is upload throughput: measured at ~56 KB/s on
+22 Dec 2026 (ack-per-chunk), with larger chunks or windowed
+acks as the named candidates to beat that number.
+
 ## Deploying it (for an agent setting this up)
 
 The human's part is four steps: install the app, connect it to
