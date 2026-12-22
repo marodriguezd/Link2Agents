@@ -44,6 +44,10 @@ log = logging.getLogger("enlace-device")
 CHUNK_BYTES = 24 * 1024
 ORDER_TIMEOUT_S = 180.0
 ACK_TIMEOUT_S = 30.0
+# Reenvíos de un chunk cuyo ack no llega: la app re-confirma la
+# retransmisión del último chunk sin reescribirlo (UploadManager),
+# así que reenviar es seguro; un ack perdido ya no mata la subida.
+MAX_CHUNK_RESENDS = 5
 
 # Puentes de flujo (mecanismo general; uso vm_service_tunnel):
 # ventana y trozo espejo de BridgeManager en la app.
@@ -336,6 +340,32 @@ class DeviceSession:
 
     # -- subida e instalación ---------------------------------------------
 
+    async def _await_chunk_ack(self, queue: asyncio.Queue, want_next: int) -> dict:
+        """Espera el ack que confirma `nextSeq == want_next`.
+
+        Los acks llevan su propio nextSeq: un duplicado tardío (de un
+        chunk ya confirmado, o del reenvío de este) trae un nextSeq
+        menor y se descarta sin consumir la espera. Un ack de rechazo
+        aborta la subida en la app: es definitivo. El plazo total por
+        intento es ACK_TIMEOUT_S; al agotarse, quien llama reenvía.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + ACK_TIMEOUT_S
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise TimeoutError
+            ack = await asyncio.wait_for(queue.get(), remaining)
+            if not ack.get("ok"):
+                raise DeviceError(f"chunk rechazado: {ack.get('detail')}")
+            next_seq = ack.get("nextSeq")
+            if next_seq is None:
+                raise DeviceError(f"ack de chunk sin nextSeq: {ack}")
+            if next_seq >= want_next:
+                return ack
+            log.debug("ack duplicado tardío (nextSeq %s < %s); sigo esperando",
+                      next_seq, want_next)
+
     async def upload_apk(self, local_path: Path) -> str:
         """Sube un APK en trozos verificados; devuelve la ruta en el teléfono."""
         data = local_path.read_bytes()
@@ -360,19 +390,30 @@ class DeviceSession:
             seq = 0
             for start in range(0, len(data), CHUNK_BYTES):
                 chunk = data[start : start + CHUNK_BYTES]
-                await self._ws.send(
-                    json.dumps(
-                        {
-                            "type": "upload_chunk",
-                            "uploadId": upload_id,
-                            "seq": seq,
-                            "data": base64.b64encode(chunk).decode(),
-                        }
-                    )
+                frame = json.dumps(
+                    {
+                        "type": "upload_chunk",
+                        "uploadId": upload_id,
+                        "seq": seq,
+                        "data": base64.b64encode(chunk).decode(),
+                    }
                 )
-                ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
-                if not ack.get("ok"):
-                    raise DeviceError(f"chunk {seq} rechazado: {ack.get('detail')}")
+                resends = 0
+                while True:
+                    await self._ws.send(frame)
+                    try:
+                        await self._await_chunk_ack(queue, want_next=seq + 1)
+                        break
+                    except TimeoutError:
+                        resends += 1
+                        if resends > MAX_CHUNK_RESENDS:
+                            raise DeviceError(
+                                f"chunk {seq}: sin ack tras {resends} envíos"
+                            ) from None
+                        log.warning(
+                            "chunk %d sin ack en %.0f s; reenvío %d/%d",
+                            seq, ACK_TIMEOUT_S, resends, MAX_CHUNK_RESENDS,
+                        )
                 seq += 1
             await self._ws.send(
                 json.dumps({"type": "upload_finish", "uploadId": upload_id})

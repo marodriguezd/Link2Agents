@@ -82,6 +82,37 @@ class UploadManagerTest {
     }
 
     @Test
+    fun `a retransmitted last chunk is re-acked without rewriting`() {
+        val uploads = manager()
+        val first = "primera parte ".toByteArray()
+        val second = "segunda parte".toByteArray()
+        val whole = first + second
+        uploads.begin("u7", "aura.apk", whole.size.toLong(), sha256(whole))
+        assertTrue(uploads.writeChunk("u7", 0, b64(first)) is UploadManager.ChunkResult.Ok)
+        // El ack del chunk 0 se pierde y el cliente lo reenvía: Ok
+        // otra vez, pero lo recibido NO se duplica.
+        assertTrue(uploads.writeChunk("u7", 0, b64(first)) is UploadManager.ChunkResult.Ok)
+        assertTrue(uploads.writeChunk("u7", 1, b64(second)) is UploadManager.ChunkResult.Ok)
+        val done = uploads.finish("u7")
+        assertTrue(done is UploadManager.FinishResult.Done)
+        assertTrue(
+            java.io.File((done as UploadManager.FinishResult.Done).path)
+                .readBytes().contentEquals(whole),
+        )
+    }
+
+    @Test
+    fun `a retransmission of an older chunk is still rejected`() {
+        val uploads = manager()
+        val content = "datos".toByteArray()
+        uploads.begin("u8", "aura.apk", content.size.toLong() * 3, sha256(content))
+        assertTrue(uploads.writeChunk("u8", 0, b64(content)) is UploadManager.ChunkResult.Ok)
+        assertTrue(uploads.writeChunk("u8", 1, b64(content)) is UploadManager.ChunkResult.Ok)
+        // El chunk 0 ya no es «el último»: reenviarlo es desorden.
+        assertTrue(uploads.writeChunk("u8", 0, b64(content)) is UploadManager.ChunkResult.Rejected)
+    }
+
+    @Test
     fun `path tricks and non-apk names never start`() {
         val uploads = manager()
         assertTrue(

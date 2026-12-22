@@ -259,6 +259,16 @@ saneado (solo basename `.apk`), tope de 200 MB, secuencia estricta;
 un error aborta la subida y borra el parcial. La subida completada
 queda registrada en el historial visible como `upload_apk`.
 
+**Retransmisión (un ack perdido no mata la subida).** Si el ack de
+un chunk no llega en el plazo, el cliente reenvía ESE chunk (hasta
+5 veces). La app distingue la retransmisión del último chunk
+aceptado (`seq == nextSeq - 1`): lo re-confirma con el mismo
+`nextSeq` SIN reescribirlo — entrega al-menos-una-vez con receptor
+idempotente — y cualquier otro desorden sigue siendo rechazo y
+aborto. El cliente lee los acks por su `nextSeq` y descarta los
+duplicados tardíos. La integridad no depende de este baile: manda
+el SHA-256 de `upload_finish`, como siempre.
+
 ## Descargas (pieza 3 de F2)
 
 El espejo de la subida, para las capturas: tras el resultado de
