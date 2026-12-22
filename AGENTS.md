@@ -154,7 +154,15 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   el protocolo del oyente en loopback) + 10 del paquete Python
   (cliente contra oyente falso equivalente).
 - **F2 — Ejecutor Shizuku:** instalar/desinstalar, lanzar, permisos, shell,
-  capturas; historial visible y rieles del §2 mecanizados.
+  capturas; historial visible y rieles del §2 mecanizados. **En el loop
+  desde el 22 dic 2026 (orden de Miguel, 11:02)** con plan por piezas en
+  PLAN.md: (1) ejecutor Shizuku con lista cerrada v1, historial visible
+  persistente y kill switch; (2) transferencia de APK por el canal en
+  trozos con hash; (3) accesibilidad como segunda vía de pantalla;
+  (4) helper shell vía Shizuku con pantallas virtuales; (5) operaciones
+  en el cliente Python. Salida y protocolo de órdenes en PLAN.md y
+  `docs/PROTOCOL.md`. Las verificaciones en dispositivo se encolan
+  hasta que Miguel devuelva el A059 (coordinación desde el principal).
 - **F3 — Integración con el protocolo de pasadas:** la app reporta los
   puntos de control de cada eslabón; la pasada agrupada se conduce por este
   canal y ADB/túnel queda de reserva.
