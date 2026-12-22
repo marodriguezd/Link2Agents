@@ -40,7 +40,12 @@ but it decides where bulk bytes may travel:
   the tunnel, logcat and the test session remain Enlace-only,
   and **if the channel upload measures viable, the exception is
   not used**. If a step decides or verifies something, it is an
-  Enlace operation, never an ADB one.
+  Enlace operation, never an ADB one. And the exception is a
+  **bridge loan, not a destination**: the product's north star
+  is that an agent needs nothing beyond Enlace to work on the
+  phone, so this exception dies the day the channel covers the
+  transfer at a viable speed (see the throughput improvement
+  below).
 - Small APKs and every other operation stay on the channel;
   uploads there are idempotent (a lost chunk ack is resent, the
   phone re-acks without rewriting, the final SHA-256 rules).
