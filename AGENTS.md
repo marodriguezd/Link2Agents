@@ -38,12 +38,25 @@ se emula. Criterio para planificar F2/F3: ante la duda entre «como lo
 hace Buddy» e «invención propia», gana Buddy, salvo que choque con
 Tailscale/Shizuku o con los rieles del §2.
 
+**Principio de producto (Miguel, 22 dic 2026 10:43): la sustancia es
+el automatismo; la interfaz, la justa.** En sus palabras: una mini-app
+«estable y funcional» que «no tiene ni que tener interfaz gráfica ni
+ser nada importante» — una interfaz «súper sencilla que permita
+activar, desactivar» y conceder lo necesario (permisos de Shizuku,
+accesibilidad) — para que Astel, «desde tu backend a través de la
+aplicación», haga «las conexiones y todo lo necesario» y le dé «todo
+ese automatismo que añade Buddy, pero adaptado a lo nuestro».
+Consecuencia de diseño: ejecutor y automatismo primero, siempre; la
+interfaz queda reducida a **estado + activar/desactivar + concesión
+de permisos**, sin pulido visual ni pantallas extra.
+
 ## 2. Rieles de seguridad (no negociables)
 
-- **Sin secretos en el repo.** El emparejamiento con la VM usa un token que
-  Miguel introduce una vez en la app; se guarda cifrado con Android Keystore
-  en el almacenamiento privado de la app (`TokenStore`) y **nunca** se
-  escribe en código, ficheros del repo, logs ni mensajes de commit.
+- **Sin secretos en el repo.** El emparejamiento usa tokens por
+  contraparte que la app genera y Miguel copia una vez al otro extremo;
+  se guardan cifrados con Android Keystore en el almacenamiento privado
+  de la app (`CounterpartStore`) y **nunca** se escriben en código,
+  ficheros del repo, logs ni mensajes de commit.
 - **Lista cerrada de operaciones** (F2): fuera de la lista, nada se ejecuta.
   Desinstalar apps ajenas a la flota o borrar datos queda excluido o exige
   confirmación en pantalla. **Sin root. Reset de fábrica: línea roja.**
