@@ -4,8 +4,9 @@
 > App package: `com.marodriguezd.enlace` (stable on purpose: updates
 > must install in place and keep the pairing).
 > Protocol: `docs/PROTOCOL.md`. Design background:
-> `docs/design-notes.md`. If this file and the code disagree, the
-> code wins and this file is the bug.
+> `docs/design-notes.md`. What this is, who it is for, the model
+> and the rails, in plain language: `ABOUT.md`. If this file and
+> the code disagree, the code wins and this file is the bug.
 
 ## What this is
 
