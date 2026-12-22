@@ -222,6 +222,25 @@ sostiene la ejecución.
 - La presencia incluye `queueDepth`: cuántos comandos aguardan en
   la cola (aceptados sin asiento final).
 
+## Dos hallazgos de dispositivo (verificación F2, 22 dic 2026)
+
+La primera pasada real sobre el A059 corrigió dos supuestos del
+diseño, ya arreglados en la app:
+
+- **`pm install` no lee el almacenamiento privado de la app.** La
+  bandeja de subidas vive en la caché privada, y la identidad shell
+  no puede abrirla (ni tampoco rutas de la SD: SELinux lo niega a
+  system_server; el propio `pm` sugiere `/data/local/tmp`). Al
+  instalar, el servicio de usuario de Shizuku **prepara** el APK:
+  la app le pasa un descriptor de fichero por el AIDL
+  (`stageApk`) y él lo copia a `/data/local/tmp/enlace/`, desde
+  donde `pm install` sí lee. Las rutas ya bajo `/data/local/tmp`
+  se instalan directas.
+- **`launch_app` necesita visibilidad de paquetes.** Sin una
+  consulta `<queries>` de intents MAIN/LAUNCHER en el manifiesto,
+  `getLaunchIntentForPackage` devuelve null para toda la flota
+  (visibilidad de paquetes de Android 11+). Añadida.
+
 ## Subida de APKs (pieza 2 de F2)
 
 Para que «instalar» no dependa de que el APK ya esté en el teléfono

@@ -59,6 +59,24 @@ class ShizukuShellRunner(private val context: Context) : ShellRunner {
         }
     }
 
+    /**
+     * Stages an APK from the app's private storage into
+     * /data/local/tmp/enlace/ through the user service (see the
+     * AIDL note): the only route by which `pm install` can read a
+     * channel-uploaded APK. Returns the staged path or null.
+     */
+    fun stageApk(file: java.io.File): String? {
+        val svc = ensureBound() ?: return null
+        return runCatching {
+            android.os.ParcelFileDescriptor.open(
+                file,
+                android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+            ).use { pfd ->
+                svc.stageApk(pfd, file.name).ifBlank { null }
+            }
+        }.getOrNull()
+    }
+
     private fun ensureBound(): IShellService? {
         service?.let { return it }
         synchronized(this) {
@@ -78,7 +96,7 @@ class ShizukuShellRunner(private val context: Context) : ShellRunner {
     }
 
     private companion object {
-        const val SERVICE_VERSION = 1
+        const val SERVICE_VERSION = 2
         const val BIND_TIMEOUT_MS = 10_000L
     }
 }

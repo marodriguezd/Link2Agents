@@ -16,6 +16,14 @@ class Executor(
     private val launchComponentResolver: (String) -> String?,
     private val installAllowedDirs: () -> List<String>,
     private val screenGateway: ScreenGateway = UnavailableScreenGateway,
+    /**
+     * Stages an APK from an allowed private path into the shell's
+     * install area (/data/local/tmp/enlace) and returns the staged
+     * path; null when staging is unavailable or fails. Injected: the
+     * real one rides the Shizuku user service (device finding,
+     * 22 dic 2026: `pm install` cannot read app-private storage).
+     */
+    private val apkStager: (String) -> String? = { null },
     val downloads: DownloadStore = DownloadStore(),
 ) {
 
@@ -299,7 +307,19 @@ class Executor(
     private fun installFromPath(order: Order): OrderResult {
         checkInstall(order)?.let { return OrderResult(order.id, false, it) }
         val path = order.args["path"]?.trim().orEmpty()
-        return runCommand(order, Commands.installFromPath(path), "instalado $path")
+        // pm (shell identity) only reads /data/local/tmp: an APK in
+        // the app's private inbox must be staged there first, via
+        // the user service carrying its bytes over a descriptor.
+        val effective = if (path.startsWith("/data/local/tmp/")) {
+            path
+        } else {
+            apkStager(path) ?: return OrderResult(
+                order.id,
+                false,
+                "no se pudo preparar el APK para instalar (staging a /data/local/tmp falló): $path",
+            )
+        }
+        return runCommand(order, Commands.installFromPath(effective), "instalado $path")
     }
 
     private fun shell(order: Order): OrderResult {
