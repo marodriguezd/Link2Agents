@@ -12,6 +12,9 @@ if grep -RInE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|api[_-]?key[[:space:]]*=[[:
   exit 1
 fi
 
+echo "== catalog drift check =="
+python3 scripts/check-catalog.py
+
 echo "== unit tests =="
 $GRADLE_CMD :app:testDebugUnitTest
 

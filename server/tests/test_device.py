@@ -21,6 +21,16 @@ TOKEN = "d" * 64
 JPEG = bytes(range(256)) * 40  # 10 240 bytes «de captura»
 
 
+# The fake's mirror of the closed list (ops/catalog.json is the
+# source of truth; scripts/check-catalog.py fails on drift). Ops
+# without specific fake semantics get a generic ok in _order.
+KNOWN_OPS = {
+    "ping", "launch_app", "grant_permission", "revoke_permission",
+    "uninstall", "install_from_path", "shell", "screen_tree", "tap",
+    "swipe", "type_text", "press_key", "screenshot",
+}
+
+
 class FakeApp:
     def __init__(self) -> None:
         self.uploaded: dict[str, bytes] = {}
@@ -143,6 +153,8 @@ class FakeApp:
             }
         elif op == "screen_tree":
             result = {"ok": True, "detail": "árbol", "output": "- FrameLayout"}
+        elif op in KNOWN_OPS:
+            result = {"ok": True, "detail": "ok (fake)"}
         else:
             result = {"ok": False, "detail": "fuera de la lista cerrada"}
         await ws.send(json.dumps(
