@@ -39,6 +39,30 @@ Tailscale. La app reconecta sola con backoff exponencial (5 s → 60 s,
 de Shizuku es de **presencia** (paquete instalado); el enlace con su binder
 es F2.
 
+## Stay alive bidireccional (idea de Miguel, 22 dic 2026 00:46)
+
+Ningún extremo se fía de que el otro sigue vivo: ambos pinguean y ambos
+vigilan, con un **umbral de silencio de ~5 minutos** — el mismo principio
+que el modo vigilante de la flota, dentro del canal.
+
+- **La app → la VM:** el latido de arriba, cada 30 s.
+- **La VM → la app:** el servidor debe responder a cada latido con un
+  `{"type":"ack","ts":<epoch ms>}` (vale cualquier otro frame suyo como
+  prueba de vida). Responder es obligatorio: un servidor que no responde
+  es, a efectos de la app, un servidor parado.
+- **Vigilancia en la app (implementada en F1, `LivenessWatchdog`):** si el
+  canal está conectado y no llega ningún frame en 5 min (contados desde el
+  último frame, o desde la apertura de la conexión si aún no llegó
+  ninguno), la app lo señala en el dispositivo (registro, notificación y
+  aviso en la pantalla de estado) y fuerza una reconexión.
+- **Vigilancia en la VM (a implementar con el servidor):** si no llega
+  ningún latido en 5 min, el dispositivo se presume caído o sin red y así
+  debe constar en los reportes de la flota; al volver un latido, consta la
+  recuperación.
+- **Verificable:** la app muestra y registra la hora del último latido
+  enviado y de la última respuesta recibida; «se están haciendo cosas» se
+  comprueba mirando esos dos relojes, no creyendo a nadie.
+
 ## Órdenes (F2, aún no implementadas)
 
 En F1 la app solo registra los mensajes entrantes en su registro visible.
