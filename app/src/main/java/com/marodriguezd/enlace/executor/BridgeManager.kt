@@ -449,9 +449,11 @@ class ShellVmServiceResolver(
                 }
             }
             if (unattributed.isNotEmpty()) {
+                val seen = probeObservation().takeIf { it.isNotBlank() }
+                    ?.let { " · la sonda vio: $it" } ?: ""
                 sweepNote = " · sondeo sin atribuir: " +
                     unattributed.joinToString { "${it.first}:${it.second}" } +
-                    " sin identidad VM"
+                    " sin identidad VM$seen"
             }
         }
         if (unverifiedCandidates.isNotEmpty()) {
@@ -566,27 +568,44 @@ object SocketVmServiceProbe {
 
     /** Light probe for attributed endpoints: an HTTP speaker. */
     fun verify(host: String, port: Int): Boolean {
-        val head = httpGet(host, port, "/getVM") ?: return false
-        return head.startsWith("HTTP/") || MARKERS.any { it in head.lowercase() }
+        val fetch = httpFetch(host, port, "/getVM") ?: return false
+        return fetch.head.startsWith("HTTP/") || MARKERS.any { it in fetch.head.lowercase() }
     }
 
     /**
      * Identity probe for unattributed endpoints: the answer must
      * name the Dart VM service itself (its `getVM` JSON carries
      * `"type":"VM"` / `jsonrpc`; its landing names it too). An
-     * arbitrary local HTTP server does not pass.
+     * arbitrary local HTTP server does not pass. With service
+     * auth codes on (the Flutter debug default), the service
+     * redirects `/` to its token path and only serves under it —
+     * so the probe follows one redirect and asks there, exactly
+     * how the service's HTTP API is addressed.
      */
     fun verifyIdentity(host: String, port: Int): Boolean {
-        for (path in listOf("/getVM", "/")) {
-            val head = httpGet(host, port, path) ?: continue
-            if (IDENTITY_MARKERS.any { it in head.lowercase() }) {
+        fun identified(fetch: Fetch?): Boolean =
+            fetch != null && IDENTITY_MARKERS.any { it in fetch.head.lowercase() }
+
+        val first = httpFetch(host, port, "/getVM")
+        if (identified(first)) {
+            return true
+        }
+        val location = first?.location
+        if (location != null) {
+            val base = if (location.endsWith("/")) location else "$location/"
+            if (identified(httpFetch(host, port, base + "getVM"))) {
+                return true
+            }
+            if (identified(httpFetch(host, port, location))) {
                 return true
             }
         }
-        return false
+        return identified(httpFetch(host, port, "/"))
     }
 
-    private fun httpGet(host: String, port: Int, path: String): String? {
+    private class Fetch(val head: String, val location: String?)
+
+    private fun httpFetch(host: String, port: Int, path: String): Fetch? {
         val result = runCatching {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(host, port), 1_500)
@@ -602,7 +621,7 @@ object SocketVmServiceProbe {
                 } else {
                     val head = String(buffer, 0, read, Charsets.UTF_8)
                     lastObservation = head.replace(Regex("\\s+"), " ").trim().take(90)
-                    head
+                    Fetch(head, locationPath(head))
                 }
             }
         }
@@ -610,6 +629,18 @@ object SocketVmServiceProbe {
             lastObservation = "$host:$port: ${it.message ?: it.javaClass.simpleName}"
             null
         }
+    }
+
+    /** The path of a `Location:` header, absolute or path-only. */
+    private fun locationPath(head: String): String? {
+        val raw = head.lineSequence()
+            .firstOrNull { it.lowercase().startsWith("location:") }
+            ?.substringAfter(':')?.trim() ?: return null
+        if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+            return raw
+        }
+        val afterAuthority = raw.substringAfter("://").substringAfter('/', "")
+        return if (afterAuthority.isEmpty()) "/" else "/$afterAuthority"
     }
 }
 

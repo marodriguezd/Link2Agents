@@ -349,8 +349,11 @@ del proceso de test — que antes tendía `adb forward`. Raíles:
   logcat (la app lleva un rato lanzada), queda una **tercera
   ruta**: barrer los oyentes loopback sin dueño exigiendo
   **identidad** de servicio VM — su respuesta `getVM` se nombra
-  a sí misma (`"type":"VM"`, `jsonrpc`) — con la puerta de
-  siempre delante: el proceso del paquete nombrado está vivo.
+  a sí misma (`"type":"VM"`, `jsonrpc`); con los códigos de
+  autenticación activos, el servicio redirige a su ruta con
+  token y la sonda sigue una redirección y pregunta allí — con
+  la puerta de siempre delante: el proceso del paquete nombrado
+  está vivo.
 - Sin destino a petición, sin otros hosts, sin túnel TCP
   genérico: si el uso no está en el catálogo de puentes, no se
   abre nada.
