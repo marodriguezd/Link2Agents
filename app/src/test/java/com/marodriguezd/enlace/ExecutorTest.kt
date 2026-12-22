@@ -33,13 +33,53 @@ class ExecutorTest {
         runner: FakeRunner,
         shizuku: Boolean = true,
         historyFile: File = File(tmp.root, "history.jsonl"),
+        apkStager: (String) -> String? = { null },
     ): Executor = Executor(
         runner = runner,
         history = OperationHistory(historyFile),
         shizukuReady = { shizuku },
         launchComponentResolver = { pkg -> "$pkg/.MainActivity" },
         installAllowedDirs = { listOf("/cache/enlace", "/data/local/tmp/enlace") },
+        apkStager = apkStager,
     )
+
+    @Test
+    fun `install from the private inbox is staged to data local tmp first`() {
+        val runner = FakeRunner()
+        val exec = executor(runner, apkStager = { "/data/local/tmp/enlace/aura.apk" })
+        val result = exec.execute(
+            order(Executor.OP_INSTALL_FROM_PATH, "path" to "/cache/enlace/aura.apk"),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+        assertEquals(
+            listOf("pm", "install", "-r", "/data/local/tmp/enlace/aura.apk"),
+            runner.commands.single(),
+        )
+    }
+
+    @Test
+    fun `install fails cleanly when staging is unavailable`() {
+        val runner = FakeRunner()
+        val result = executor(runner).execute(
+            order(Executor.OP_INSTALL_FROM_PATH, "path" to "/cache/enlace/aura.apk"),
+            "AgentVM",
+        )
+        assertFalse(result.ok)
+        assertTrue(result.detail.contains("staging"))
+        assertTrue(runner.commands.isEmpty())
+    }
+
+    @Test
+    fun `install from data local tmp needs no staging`() {
+        val runner = FakeRunner()
+        val exec = executor(runner, apkStager = { error("no debe llamarse") })
+        val result = exec.execute(
+            order(Executor.OP_INSTALL_FROM_PATH, "path" to "/data/local/tmp/enlace/aura.apk"),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+    }
 
     private fun order(op: String, vararg args: Pair<String, String>) =
         Order(id = "1", op = op, args = mapOf(*args))

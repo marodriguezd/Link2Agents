@@ -49,6 +49,27 @@ class ShellService : IShellService.Stub() {
         return result.toString()
     }
 
+    override fun stageApk(
+        fd: android.os.ParcelFileDescriptor?,
+        name: String?,
+    ): String {
+        if (fd == null) return ""
+        return runCatching {
+            val dir = java.io.File("/data/local/tmp/enlace")
+            dir.mkdirs()
+            val safeName = (name ?: "upload.apk")
+                .substringAfterLast('/')
+                .ifBlank { "upload.apk" }
+            val target = java.io.File(dir, safeName)
+            java.io.FileInputStream(fd.fileDescriptor).use { input ->
+                java.io.FileOutputStream(target).use { output ->
+                    input.copyTo(output)
+                }
+            }
+            target.absolutePath
+        }.getOrDefault("")
+    }
+
     override fun destroy() {
         exitProcess(0)
     }

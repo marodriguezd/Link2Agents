@@ -21,6 +21,14 @@
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="moe.shizuku.manager" />
+        <!-- launch_app (F2): resolving a package's launcher activity
+             needs launcher apps to be visible (package visibility).
+             Found on device 22 dic 2026: without this, the resolver
+             returns null for every fleet app. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

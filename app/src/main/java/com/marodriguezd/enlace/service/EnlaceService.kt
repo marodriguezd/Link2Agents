@@ -76,8 +76,9 @@ class EnlaceService : Service() {
             java.io.File(filesDir, OperationHistory.FILE_NAME),
         )
         EnlaceState.history.value = history.load()
+        val shellRunner = ShizukuShellRunner(this)
         val executor = Executor(
-            runner = ShizukuShellRunner(this),
+            runner = shellRunner,
             history = history,
             shizukuReady = { ShizukuGate.isReady() },
             launchComponentResolver = { pkg ->
@@ -87,6 +88,7 @@ class EnlaceService : Service() {
                 listOfNotNull(cacheDir?.absolutePath, "/data/local/tmp/enlace")
             },
             screenGateway = com.marodriguezd.enlace.accessibility.AccessibilityGateway(),
+            apkStager = { path -> shellRunner.stageApk(java.io.File(path)) },
         )
         val orders = Executors.newSingleThreadScheduledExecutor()
         orderExecutor = orders
