@@ -36,6 +36,23 @@ class FakeApp:
         self.uploaded: dict[str, bytes] = {}
         self.installed: list[str] = []
         self.launched: list[str] = []
+        # Queue semantics (P2 mirror): commands by id, an execution
+        # log (one entry per real execution — dedupe keeps it at 1)
+        # and a mini history with seq for sync_history.
+        self.commands: dict[str, dict] = {}
+        self.executions: list[str] = []
+        self.history: list[dict] = []
+        self._seq = 0
+
+    def _record(self, cmd, batch, op, status, ok, detail) -> None:
+        self._seq += 1
+        self.history.append(
+            {
+                "seq": self._seq, "cmd": cmd, "batch": batch, "op": op,
+                "status": status, "ok": ok, "detail": detail,
+                "counterpart": "test", "summary": "", "ts": self._seq,
+            }
+        )
 
     async def handler(self, ws) -> None:
         auth = json.loads(await ws.recv())
@@ -50,6 +67,19 @@ class FakeApp:
                 kind = frame.get("type")
                 if kind == "order":
                     await self._order(ws, frame)
+                elif kind == "batch":
+                    await self._batch(ws, frame)
+                elif kind == "batch_status":
+                    await self._batch_status(ws, frame)
+                elif kind == "sync_history":
+                    since = int(frame.get("sinceSeq", 0))
+                    await ws.send(json.dumps(
+                        {
+                            "type": "history_sync",
+                            "entries": [e for e in self.history if e["seq"] > since],
+                            "lastSeq": self._seq,
+                        }
+                    ))
                 elif kind == "upload_start":
                     uploads[frame["uploadId"]] = {
                         "name": frame["fileName"],
@@ -124,41 +154,121 @@ class FakeApp:
             ))
             await asyncio.sleep(30)
 
-    async def _order(self, ws, frame) -> None:
-        op = frame["op"]
-        args = frame.get("args", {})
+    def _execute(self, op, args, frame_id) -> dict:
+        """The fake's per-op semantics (no protocol wrapping)."""
         if op == "ping":
-            result = {"ok": True, "detail": "pong"}
-        elif op == "launch_app":
+            return {"ok": True, "detail": "pong"}
+        if op == "launch_app":
             self.launched.append(args["package"])
-            result = {"ok": True, "detail": "lanzada"}
-        elif op == "install_from_path":
+            return {"ok": True, "detail": "lanzada"}
+        if op == "install_from_path":
             if args["path"] in self.uploaded:
                 self.installed.append(args["path"])
-                result = {"ok": True, "detail": "instalado"}
-            else:
-                result = {"ok": False, "detail": "no está en la bandeja"}
-        elif op == "screenshot":
-            result = {
+                return {"ok": True, "detail": "instalado"}
+            return {"ok": False, "detail": "no está en la bandeja"}
+        if op == "screenshot":
+            return {
                 "ok": True,
                 "detail": "captura lista",
                 "output": json.dumps(
                     {
-                        "downloadId": frame["id"],
+                        "downloadId": frame_id,
                         "sizeBytes": len(JPEG),
                         "sha256": hashlib.sha256(JPEG).hexdigest(),
                         "chunkCount": 1,
                     }
                 ),
             }
-        elif op == "screen_tree":
-            result = {"ok": True, "detail": "árbol", "output": "- FrameLayout"}
-        elif op in KNOWN_OPS:
-            result = {"ok": True, "detail": "ok (fake)"}
-        else:
-            result = {"ok": False, "detail": "fuera de la lista cerrada"}
+        if op == "screen_tree":
+            return {"ok": True, "detail": "árbol", "output": "- FrameLayout"}
+        if op in KNOWN_OPS:
+            return {"ok": True, "detail": "ok (fake)"}
+        return {"ok": False, "detail": "fuera de la lista cerrada"}
+
+    async def _run_command(self, ws, cmd, op, args, frame_id, batch="") -> None:
+        """Queue execution of one command: record, execute, record, answer."""
+        self.executions.append(cmd)
+        result = self._execute(op, args, frame_id)
+        self.commands[cmd] = {
+            "op": op, "batch": batch, "status": "done",
+            "ok": result["ok"], "detail": result["detail"],
+        }
+        self._record(cmd, batch, op, "final", result["ok"], result["detail"])
         await ws.send(json.dumps(
-            {"type": "result", "id": frame["id"], **result}
+            {"type": "result", "id": frame_id, "cmd": cmd, **result}
+        ))
+
+    async def _order(self, ws, frame) -> None:
+        cmd = frame.get("cmd") or frame["id"]
+        known = self.commands.get(cmd)
+        if known and known["status"] == "done":
+            await ws.send(json.dumps(
+                {
+                    "type": "result", "id": frame["id"], "cmd": cmd,
+                    "ok": known["ok"], "detail": known["detail"],
+                    "deduped": True,
+                }
+            ))
+            return
+        if known and known["status"] == "queued":
+            await ws.send(json.dumps({"type": "ack", "id": frame["id"], "cmd": cmd}))
+            return
+        self.commands[cmd] = {
+            "op": frame["op"], "batch": "", "status": "queued",
+            "ok": False, "detail": "aceptado en cola",
+        }
+        self._record(cmd, "", frame["op"], "accepted", False, "aceptado en cola")
+        await ws.send(json.dumps({"type": "ack", "id": frame["id"], "cmd": cmd}))
+        await self._run_command(
+            ws, cmd, frame["op"], frame.get("args", {}), frame["id"]
+        )
+
+    async def _batch(self, ws, frame) -> None:
+        batch = frame["batch"]
+        ops = frame.get("ops", [])
+        bad = next((s for s in ops if s.get("op") not in KNOWN_OPS), None)
+        if bad is not None or not ops:
+            detail = "conjunto vacío" if not ops else f"operación fuera de la lista: {bad.get('op')}"
+            await ws.send(json.dumps(
+                {"type": "batch_ack", "batch": batch, "accepted": False, "detail": detail}
+            ))
+            return
+        prepared = []
+        for spec in ops:
+            cmd = spec.get("cmd") or f"{batch}-{len(prepared)}"
+            if cmd not in self.commands:
+                self.commands[cmd] = {
+                    "op": spec["op"], "batch": batch, "status": "queued",
+                    "ok": False, "detail": "aceptado en cola",
+                }
+                self._record(cmd, batch, spec["op"], "accepted", False, "aceptado en cola")
+            prepared.append((cmd, spec))
+        await ws.send(json.dumps(
+            {"type": "batch_ack", "batch": batch, "accepted": True, "count": len(prepared)}
+        ))
+        for cmd, spec in prepared:
+            if self.commands[cmd]["status"] == "done":
+                continue
+            await self._run_command(
+                ws, cmd, spec["op"], spec.get("args", {}), f"{batch}/{cmd}", batch=batch
+            )
+
+    async def _batch_status(self, ws, frame) -> None:
+        batch = frame["batch"]
+        states = [
+            {
+                "cmd": cmd, "op": c["op"], "status": c["status"],
+                "ok": c["ok"], "detail": c["detail"],
+            }
+            for cmd, c in self.commands.items()
+            if c["batch"] == batch
+        ]
+        await ws.send(json.dumps(
+            {
+                "type": "batch_status", "batch": batch,
+                "done": bool(states) and all(s["status"] == "done" for s in states),
+                "ops": states,
+            }
         ))
 
 
@@ -232,5 +342,76 @@ def test_bad_token_never_reaches_operations():
         with pytest.raises(Exception):
             async with DeviceSession(config, "e" * 64) as device:
                 await device.order("ping", timeout=3)
+
+    run_with_app(app, scenario)
+
+
+def test_resent_command_is_deduped_not_reexecuted():
+    app = FakeApp()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            first = await device.order("launch_app", {"package": "com.marodriguezd.aura"}, cmd="cmd-1")
+            assert first["ok"] and not first.get("deduped")
+            resent = await device.order("launch_app", {"package": "com.marodriguezd.aura"}, cmd="cmd-1")
+            assert resent["ok"] and resent.get("deduped") is True
+            assert app.executions.count("cmd-1") == 1
+            assert app.launched == ["com.marodriguezd.aura"]
+
+    run_with_app(app, scenario)
+
+
+def test_batch_runs_whole_and_status_folds():
+    app = FakeApp()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            ack = await device.submit_batch(
+                [
+                    {"op": "ping"},
+                    {"op": "launch_app", "args": {"package": "com.marodriguezd.aura"}},
+                ],
+                batch_id="lote-1",
+            )
+            assert ack["accepted"] is True and ack["count"] == 2
+            status = await device.batch_status("lote-1")
+            assert status["done"] is True
+            assert [o["status"] for o in status["ops"]] == ["done", "done"]
+            assert app.launched == ["com.marodriguezd.aura"]
+
+    run_with_app(app, scenario)
+
+
+def test_batch_with_a_bad_op_is_rejected_whole():
+    app = FakeApp()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            ack = await device.submit_batch(
+                [
+                    {"op": "launch_app", "args": {"package": "com.marodriguezd.aura"}},
+                    {"op": "factory_reset"},
+                ],
+                batch_id="lote-malo",
+            )
+            assert ack["accepted"] is False
+            assert app.launched == []
+            assert app.executions == []
+
+    run_with_app(app, scenario)
+
+
+def test_sync_history_collects_what_was_missed():
+    app = FakeApp()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            await device.order("ping", cmd="sync-1")
+            sync = await device.sync_history(0)
+            seqs = [e["seq"] for e in sync["entries"]]
+            assert seqs == sorted(seqs) and len(seqs) >= 2
+            assert sync["lastSeq"] == seqs[-1]
+            empty = await device.sync_history(sync["lastSeq"])
+            assert empty["entries"] == []
 
     run_with_app(app, scenario)

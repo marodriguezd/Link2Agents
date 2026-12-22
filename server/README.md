@@ -34,6 +34,14 @@ recibe 407; la que el proxy de la tailnet acepta de forma estable es
 la credencial larga de esta VM (la de los `gradle.properties`, puerto
 3130), y `install.sh` la toma de ahí.
 
+**Piel TS, lado Python (P3, 22 dic 2026):** `DeviceSession` habla
+ya la semántica de la cola — cada orden lleva su `cmd` (reenviable
+sin re-ejecutar: la app responde `deduped`), `submit_batch` entrega
+conjuntos de ejecución autónoma con su `batch_ack`,
+`batch_status` pliega su estado y `sync_history` recoge del
+registro del teléfono lo que una reconexión se perdió. La app falsa
+de los tests implementa la misma semántica (20 tests).
+
 Y **la sesión de operaciones** (`enlace_server/device.py`, pieza 5 de
 F2): `DeviceSession` abre su propia conexión autenticada y ofrece
 órdenes de la lista cerrada, subida de APKs verificada, instalación

@@ -59,6 +59,11 @@ class DeviceSession:
         self._results: dict[str, asyncio.Future] = {}
         self._upload_acks: dict[str, asyncio.Queue] = {}
         self._downloads: dict[str, dict] = {}
+        # Piel TS (P3): conjuntos, su estado y la sincronización.
+        self._batch_acks: dict[str, asyncio.Future] = {}
+        self._batch_status: dict[str, asyncio.Future] = {}
+        self._sync_waiter: asyncio.Future | None = None
+        self._cmd_acks: dict[str, dict] = {}
 
     async def __aenter__(self) -> "DeviceSession":
         self._ws = await connect(self.config.uri, proxy=self.config.proxy)
@@ -110,6 +115,21 @@ class DeviceSession:
             future = self._results.pop(str(frame.get("id")), None)
             if future and not future.done():
                 future.set_result(frame)
+        elif kind == "ack" and frame.get("cmd"):
+            # El acuse de encolado de un comando (P2): se guarda por
+            # si el llamante quiere confirmarlo; el resultado manda.
+            self._cmd_acks[str(frame["cmd"])] = frame
+        elif kind == "batch_ack":
+            future = self._batch_acks.pop(str(frame.get("batch")), None)
+            if future and not future.done():
+                future.set_result(frame)
+        elif kind == "batch_status":
+            future = self._batch_status.pop(str(frame.get("batch")), None)
+            if future and not future.done():
+                future.set_result(frame)
+        elif kind == "history_sync":
+            if self._sync_waiter is not None and not self._sync_waiter.done():
+                self._sync_waiter.set_result(frame)
         elif kind == "upload_ack":
             queue = self._upload_acks.get(str(frame.get("uploadId")))
             if queue:
@@ -130,15 +150,30 @@ class DeviceSession:
     # -- órdenes ---------------------------------------------------------
 
     async def order(
-        self, op: str, args: dict[str, str] | None = None, timeout: float = ORDER_TIMEOUT_S
+        self,
+        op: str,
+        args: dict[str, str] | None = None,
+        timeout: float = ORDER_TIMEOUT_S,
+        cmd: str | None = None,
     ) -> dict:
-        """Envía una orden de la lista cerrada y devuelve su frame resultado."""
+        """Envía una orden de la lista cerrada y devuelve su frame resultado.
+
+        `cmd` es el id único del comando (P2): reenviar el mismo cmd
+        tras una reconexión no re-ejecuta — la app devuelve el
+        resultado registrado con `deduped: true`.
+        """
         order_id = uuid.uuid4().hex
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         self._results[order_id] = future
         await self._ws.send(
             json.dumps(
-                {"type": "order", "id": order_id, "op": op, "args": args or {}}
+                {
+                    "type": "order",
+                    "id": order_id,
+                    "cmd": cmd or uuid.uuid4().hex,
+                    "op": op,
+                    "args": args or {},
+                }
             )
         )
         try:
@@ -146,6 +181,58 @@ class DeviceSession:
         except asyncio.TimeoutError:
             self._results.pop(order_id, None)
             raise DeviceError(f"sin resultado para {op} en {timeout}s") from None
+
+    # -- conjuntos y sincronización (P2/P3) ------------------------------
+
+    async def submit_batch(
+        self, ops: list[dict], batch_id: str | None = None, timeout: float = ACK_TIMEOUT_S
+    ) -> dict:
+        """Envía un conjunto para ejecución autónoma y devuelve su batch_ack.
+
+        Cada op es {"op": ..., "args": {...}} (con "cmd" opcional).
+        La app valida el conjunto entero: accepted=False significa
+        que no se ejecutó nada.
+        """
+        batch = batch_id or uuid.uuid4().hex
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._batch_acks[batch] = future
+        prepared = [
+            {
+                "cmd": spec.get("cmd") or uuid.uuid4().hex,
+                "op": spec["op"],
+                "args": spec.get("args") or {},
+            }
+            for spec in ops
+        ]
+        await self._ws.send(
+            json.dumps({"type": "batch", "batch": batch, "ops": prepared})
+        )
+        try:
+            return await asyncio.wait_for(future, timeout)
+        except asyncio.TimeoutError:
+            self._batch_acks.pop(batch, None)
+            raise DeviceError(f"sin batch_ack para {batch} en {timeout}s") from None
+
+    async def batch_status(self, batch_id: str, timeout: float = ACK_TIMEOUT_S) -> dict:
+        """El estado plegado de un conjunto: por comando, queued/done."""
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._batch_status[batch_id] = future
+        await self._ws.send(json.dumps({"type": "batch_status", "batch": batch_id}))
+        try:
+            return await asyncio.wait_for(future, timeout)
+        except asyncio.TimeoutError:
+            self._batch_status.pop(batch_id, None)
+            raise DeviceError(f"sin estado para el conjunto {batch_id}") from None
+
+    async def sync_history(self, since_seq: int = 0, timeout: float = ACK_TIMEOUT_S) -> dict:
+        """Los asientos del registro del teléfono posteriores a since_seq."""
+        self._sync_waiter = asyncio.get_running_loop().create_future()
+        await self._ws.send(json.dumps({"type": "sync_history", "sinceSeq": since_seq}))
+        try:
+            return await asyncio.wait_for(self._sync_waiter, timeout)
+        except asyncio.TimeoutError:
+            self._sync_waiter = None
+            raise DeviceError("sin history_sync de la app") from None
 
     async def order_checked(
         self, op: str, args: dict[str, str] | None = None, timeout: float = ORDER_TIMEOUT_S
