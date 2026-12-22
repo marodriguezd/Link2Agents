@@ -17,6 +17,10 @@ Configuración por entorno:
   junto al token).
 - ENLACE_SILENCE_MS / ENLACE_CHECK_SECONDS: viveza (5 min / 15 s).
 - ENLACE_BACKOFF_INITIAL_MS: primer reintento (5 s por defecto).
+- ENLACE_PROXY: proxy HTTP CONNECT para alcanzar la tailnet. En la VM
+  de Astel la tailnet solo se alcanza por el proxy del entorno en su
+  puerto 3130; `client.py` lo deriva solo de HTTPS_PROXY si
+  ENLACE_PROXY no está fijado (misma credencial, puerto 3130).
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import json
 import logging
 import os
 import time
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -46,6 +51,25 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def derive_tailnet_proxy() -> str | None:
+    """El proxy CONNECT de la tailnet en la VM de Astel: el del entorno
+    (HTTPS_PROXY) con el puerto cambiado a 3130, que es el que enruta a
+    la tailnet. None si no hay proxy en el entorno."""
+    raw = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if not raw:
+        return None
+    parsed = urllib.parse.urlparse(raw)
+    if not parsed.hostname:
+        return None
+    auth = ""
+    if parsed.username:
+        auth = urllib.parse.quote(parsed.username, safe="")
+        if parsed.password:
+            auth += ":" + urllib.parse.quote(parsed.password, safe="")
+        auth += "@"
+    return f"http://{auth}{parsed.hostname}:3130"
+
+
 @dataclass(frozen=True)
 class ClientConfig:
     host: str = ""
@@ -55,6 +79,7 @@ class ClientConfig:
     silence_ms: int = 5 * 60 * 1000
     check_seconds: float = 15.0
     backoff_initial_ms: int = 5_000
+    proxy: str | None = None
 
     @classmethod
     def from_env(cls) -> "ClientConfig":
@@ -71,6 +96,7 @@ class ClientConfig:
             silence_ms=int(os.environ.get("ENLACE_SILENCE_MS", str(5 * 60 * 1000))),
             check_seconds=float(os.environ.get("ENLACE_CHECK_SECONDS", "15")),
             backoff_initial_ms=int(os.environ.get("ENLACE_BACKOFF_INITIAL_MS", "5000")),
+            proxy=os.environ.get("ENLACE_PROXY") or derive_tailnet_proxy(),
         )
 
     @property
@@ -103,7 +129,7 @@ class AstelClient:
 
     async def _session(self) -> None:
         log.info("marcando a %s", self.config.uri)
-        async with connect(self.config.uri) as ws:
+        async with connect(self.config.uri, proxy=self.config.proxy) as ws:
             await ws.send(
                 json.dumps(
                     {
