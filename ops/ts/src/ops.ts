@@ -57,7 +57,7 @@ export type InstallFromPathArgs = {
   path: string;
 };
 export type ShellArgs = {
-  name: ShellCommandName;
+  command: ShellCommandName;
 };
 export type TapArgs = {
   x: number;

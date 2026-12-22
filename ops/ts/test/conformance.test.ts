@@ -68,7 +68,7 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   },
   uninstall: { package: "com.marodriguezd.aura" },
   install_from_path: { path: "/data/local/tmp/enlace/aura.apk" },
-  shell: { name: "device_info" },
+  shell: { command: "device_info" },
   screen_tree: {},
   tap: { x: 100, y: 200 },
   swipe: { x1: 0, y1: 100, x2: 500, y2: 100 },
@@ -84,6 +84,27 @@ test("el conjunto de operaciones del SDK es idéntico al catálogo", () => {
   assert.deepEqual(Object.keys(ARG_RULES).sort(), catalogNames);
   // Y la fixture cubre exactamente el mismo conjunto (si no, el resto no prueba nada).
   assert.deepEqual(Object.keys(VALID_ARGS).sort(), catalogNames);
+});
+
+test("las claves de argumentos del SDK son las del catálogo, operación a operación", () => {
+  for (const [opName, op] of catalogOps) {
+    assert.deepEqual(
+      Object.keys(ARG_RULES[opName] ?? {}).sort(),
+      Object.keys(op.args).sort(),
+      `${opName}: claves de argumentos distintas de las del catálogo`,
+    );
+    const fixtureKeys = Object.keys(VALID_ARGS[opName]);
+    assert.ok(
+      fixtureKeys.every((key) => key in op.args),
+      `${opName}: la fixture usa claves fuera del catálogo`,
+    );
+    assert.ok(
+      Object.entries(op.args)
+        .filter(([, rule]) => rule.required)
+        .every(([key]) => fixtureKeys.includes(key)),
+      `${opName}: a la fixture le falta un argumento requerido del catálogo`,
+    );
+  }
 });
 
 test("las constantes del validador coinciden con el catálogo", () => {

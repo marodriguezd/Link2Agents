@@ -28,7 +28,7 @@ test("los constructores devuelven {op, args} del catálogo", () => {
   });
   assert.deepEqual(tap({ x: 10, y: 20 }), { op: "tap", args: { x: 10, y: 20 } });
   assert.deepEqual(pressKey({ key: "recents" }), { op: "press_key", args: { key: "recents" } });
-  assert.deepEqual(shell({ name: "battery" }), { op: "shell", args: { name: "battery" } });
+  assert.deepEqual(shell({ command: "battery" }), { op: "shell", args: { command: "battery" } });
 });
 
 test("el validador acepta los comandos válidos", () => {
@@ -53,7 +53,7 @@ test("el validador acepta los comandos válidos", () => {
   );
   assert.deepEqual(validateCommand("type_text", { text: "x".repeat(500) }), []);
   assert.deepEqual(validateCommand("install_from_path", { path: "/cache/uploads/a.apk" }), []);
-  assert.deepEqual(validateCommand("shell", { name: "storage" }), []);
+  assert.deepEqual(validateCommand("shell", { command: "storage" }), []);
   assert.deepEqual(validateCommand("press_key", { key: "home" }), []);
 });
 
@@ -94,7 +94,7 @@ test("cada raíl roto produce error en el validador", () => {
   assert.ok(validateCommand("install_from_path", { path: "/cache/a.zip" }).length > 0);
   assert.ok(validateCommand("install_from_path", { path: "/cache/../a.apk" }).length > 0);
   // shell: solo nombres del catálogo
-  assert.ok(validateCommand("shell", { name: "rm -rf /" }).length > 0);
+  assert.ok(validateCommand("shell", { command: "rm -rf /" }).length > 0);
   // coordenadas en rango y enteras
   assert.ok(validateCommand("tap", { x: -1, y: 0 }).length > 0);
   assert.ok(validateCommand("tap", { x: 20_001, y: 0 }).length > 0);
@@ -130,6 +130,6 @@ test("los constructores lanzan en construcción si el raíl se rompe", () => {
   assert.throws(() => typeText({ text: "" }));
   assert.throws(() => typeText({ text: "x".repeat(501) }));
   // Lo imposible por tipos se fuerza con cast para probar el runtime:
-  assert.throws(() => shell({ name: "libre" as never }));
+  assert.throws(() => shell({ command: "libre" as never }));
   assert.throws(() => pressKey({ key: "power" as never }));
 });

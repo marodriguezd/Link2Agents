@@ -64,7 +64,7 @@ export const ARG_RULES: Readonly<Record<string, Readonly<Record<string, ArgRule>
     path: { type: "string", required: true, suffix: ".apk", noDotDot: true },
   },
   shell: {
-    name: {
+    command: {
       type: "string",
       required: true,
       enum: ["device_info", "fleet_packages", "battery", "storage"],

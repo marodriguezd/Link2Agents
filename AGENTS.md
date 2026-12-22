@@ -76,8 +76,10 @@ scripts/gauntlet.sh        # GRADLE_CMD=<ruta gradle> para sobreescribir ./gradl
 ```
 
 Ejecuta, en orden: guardarraíl de secretos (grep sobre `app/src`) →
-`testDebugUnitTest` → `lintDebug` (avisos = errores) → `assembleDebug`.
-Local y CI corren exactamente este script.
+chequeo de deriva del catálogo (`scripts/check-catalog.py`, desde P1
+de la piel TS) → `testDebugUnitTest` → `lintDebug` (avisos =
+errores) → `assembleDebug`. Local y CI corren exactamente este
+script.
 
 **En la VM de Astel** el Gradle compartido (`~/.gradle`) se bloquea entre
 chats (lock del journal retenido por daemons ajenos): este proyecto usa su
@@ -208,6 +210,17 @@ sesión, sus subidas a medias se abortan y el parcial se borra; al
 arrancar el servicio se barren los parciales huérfanos; las
 descargas caducan (TTL 10 min, máx. 3, barrido en el tick); tope de
 8 sesiones simultáneas (cierre 1013). 62 tests de app en verde.
+
+**Piel TS implementada el 22 dic 2026 (diseño en
+`docs/diseno-piel-ts.md`, OK de Miguel 12:05):** catálogo de
+operaciones como fuente única (`ops/catalog.json`) con chequeo de
+deriva en el guantelete (P1, PR #27); en la app, cola única de
+comandos con id, ack y deduplicación sobre el historial-ledger,
+conjuntos de ejecución autónoma con validación entera,
+`batch_status` y `sync_history`, `queueDepth` en presencia (P2,
+PR #29; 70 tests); el cliente Python a la par (P3, PR #30); y el
+SDK TypeScript en `ops/ts/` — constructores tipados, validador de
+raíles y cliente, cero dependencias de runtime (P4, PR #28).
 
 **F4 hecha el 22 dic 2026:** el cliente de presencia corre como
 servicio systemd supervisado (`server/enlace-client.service`, lo
