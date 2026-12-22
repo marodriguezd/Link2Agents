@@ -371,7 +371,8 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                         Text(
                             "${formatTime(entry.timestampMs)} · ${entry.counterpart} · " +
                                 "${entry.op} ${entry.summary} → " +
-                                (if (entry.ok) "OK" else "RECHAZADA") + " · ${entry.detail}",
+                                com.marodriguezd.enlace.executor.historyEntryLabel(entry) +
+                                " · ${entry.detail}",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

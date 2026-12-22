@@ -95,3 +95,16 @@ class OperationHistory(private val file: File) {
         const val STATUS_FINAL = "final"
     }
 }
+
+/**
+ * The label the visible history shows for an entry. An `accepted`
+ * entry is a command waiting in the queue — never a rejection:
+ * rendering it as RECHAZADA (its `ok` is still false) made the
+ * audit card contradict itself («RECHAZADA · aceptado en cola»),
+ * found on device during the F2 verification pass, 22 dic 2026.
+ */
+fun historyEntryLabel(entry: OperationHistory.Entry): String = when {
+    entry.status == OperationHistory.STATUS_ACCEPTED -> "EN COLA"
+    entry.ok -> "OK"
+    else -> "RECHAZADA"
+}

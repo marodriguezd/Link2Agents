@@ -104,3 +104,42 @@ class CommandLedgerTest {
         assertEquals(OperationHistory.STATUS_FINAL, entry.status)
     }
 }
+
+class HistoryLabelTest {
+
+    private fun entry(status: String, ok: Boolean) = OperationHistory.Entry(
+        timestampMs = 0,
+        counterpart = "AgentVM",
+        op = "ping",
+        summary = "",
+        ok = ok,
+        detail = "aceptado en cola",
+        status = status,
+    )
+
+    @Test
+    fun `an accepted entry reads EN COLA, never RECHAZADA`() {
+        assertEquals(
+            "EN COLA",
+            com.marodriguezd.enlace.executor.historyEntryLabel(
+                entry(OperationHistory.STATUS_ACCEPTED, ok = false),
+            ),
+        )
+    }
+
+    @Test
+    fun `final entries read by their result`() {
+        assertEquals(
+            "OK",
+            com.marodriguezd.enlace.executor.historyEntryLabel(
+                entry(OperationHistory.STATUS_FINAL, ok = true),
+            ),
+        )
+        assertEquals(
+            "RECHAZADA",
+            com.marodriguezd.enlace.executor.historyEntryLabel(
+                entry(OperationHistory.STATUS_FINAL, ok = false),
+            ),
+        )
+    }
+}
