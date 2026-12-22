@@ -42,6 +42,49 @@ class EnlaceListenerTest {
             .toString()
 
     @Test
+    fun `closing a session notifies onSessionClosed`() {
+        val closed = CopyOnWriteArrayList<String?>()
+        val listener = EnlaceListener(
+            counterpartTokens = { mapOf("VM de Astel" to token) },
+            onEvent = {},
+            onPresenceRequest = { it.send(presenceJson) },
+            onSessionClosed = { closed += it.counterpart },
+        )
+        val port = listener.start("127.0.0.1", 0)
+        try {
+            val client = RawWsClient.connect(port)
+            client.sendText(authFrame(token))
+            Thread.sleep(200)
+            client.close()
+            val deadline = System.currentTimeMillis() + 3_000
+            while (closed.isEmpty() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50)
+            }
+            assertEquals(listOf("VM de Astel"), closed.toList())
+        } finally {
+            listener.stop()
+        }
+    }
+
+    @Test
+    fun `sessions are capped`() {
+        withListener { _, port, _ ->
+            val clients = (1..EnlaceListener.MAX_SESSIONS).map {
+                val client = RawWsClient.connect(port)
+                client.sendText(authFrame(token))
+                client
+            }
+            Thread.sleep(300)
+            val extra = RawWsClient.connect(port)
+            val frame = extra.readFrame()
+            assertEquals(0x8, frame?.opcode)
+            assertEquals(1013, frame?.closeCode)
+            clients.forEach { it.close() }
+            extra.close()
+        }
+    }
+
+    @Test
     fun `a bad token is closed with 1008`() {
         withListener { _, port, events ->
             val client = RawWsClient.connect(port)

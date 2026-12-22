@@ -94,6 +94,13 @@ class EnlaceService : Service() {
             partialDir = java.io.File(cacheDir, "uploads-partial"),
             inboxDir = java.io.File(cacheDir, "uploads"),
         )
+        // F5: partials from a previous life never survive a start.
+        val swept = uploadManager.sweepPartials()
+        if (swept > 0) {
+            EnlaceState.appendLog("Arranque: $swept subida(s) parcial(es) huérfana(s) barrida(s)")
+        }
+        val uploadsBySession =
+            java.util.concurrent.ConcurrentHashMap<EnlaceListener.Session, MutableSet<String>>()
 
         val activeListener = EnlaceListener(
             counterpartTokens = { counterpartStore.tokenMap() },
@@ -119,7 +126,20 @@ class EnlaceService : Service() {
                 }
             },
             onUpload = { session, frame ->
-                orders.execute { handleUpload(session, frame, uploadManager, history) }
+                orders.execute {
+                    handleUpload(session, frame, uploadManager, history, uploadsBySession)
+                }
+            },
+            onSessionClosed = { session ->
+                // F5: a dropped session takes its half uploads with it.
+                val orphaned = uploadsBySession.remove(session).orEmpty()
+                orphaned.forEach { uploadManager.abort(it) }
+                if (orphaned.isNotEmpty()) {
+                    EnlaceState.appendLog(
+                        "Sesión de ${session.counterpart} cerrada: " +
+                            "${orphaned.size} subida(s) a medias abortada(s)",
+                    )
+                }
             },
             onDownload = { session, frame ->
                 orders.execute {
@@ -165,8 +185,12 @@ class EnlaceService : Service() {
         val ticker = Executors.newSingleThreadScheduledExecutor()
         tickExecutor = ticker
         ticker.scheduleWithFixedDelay(
-            { runCatching { tick(activeListener, probe) }
-                .onFailure { EnlaceState.appendLog("Tick falló: ${it.message}") } },
+            {
+                // F5: uncollected downloads expire with the tick.
+                runCatching { executor.downloads.sweep() }
+                runCatching { tick(activeListener, probe) }
+                    .onFailure { EnlaceState.appendLog("Tick falló: ${it.message}") }
+            },
             0,
             PRESENCE_SECONDS,
             TimeUnit.SECONDS,
@@ -254,6 +278,7 @@ class EnlaceService : Service() {
         frame: org.json.JSONObject,
         uploads: UploadManager,
         history: OperationHistory,
+        uploadsBySession: java.util.concurrent.ConcurrentHashMap<EnlaceListener.Session, MutableSet<String>>,
     ) {
         val uploadId = frame.optString("uploadId")
         fun ack(ok: Boolean, detail: String, extra: Map<String, Any> = emptyMap()) {
@@ -274,8 +299,12 @@ class EnlaceService : Service() {
                     sha256 = frame.optString("sha256"),
                 )
                 when (result) {
-                    is UploadManager.BeginResult.Ok ->
+                    is UploadManager.BeginResult.Ok -> {
+                        uploadsBySession.computeIfAbsent(session) {
+                            java.util.Collections.synchronizedSet(mutableSetOf())
+                        }.add(uploadId)
                         ack(true, "subida aceptada")
+                    }
                     is UploadManager.BeginResult.Rejected ->
                         ack(false, result.reason)
                 }
@@ -296,6 +325,7 @@ class EnlaceService : Service() {
                 }
             }
             "upload_finish" -> {
+                uploadsBySession[session]?.remove(uploadId)
                 when (val result = uploads.finish(uploadId)) {
                     is UploadManager.FinishResult.Done -> {
                         history.record(

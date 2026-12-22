@@ -107,6 +107,20 @@ class UploadManagerTest {
     }
 
     @Test
+    fun `sweepPartials removes leftovers from a previous life`() {
+        val partialDir = File(tmp.root, "partial")
+        partialDir.mkdirs()
+        File(partialDir, "vieja1.part").writeBytes(byteArrayOf(1))
+        File(partialDir, "vieja2.part").writeBytes(byteArrayOf(2))
+        File(partialDir, "no-tocar.txt").writeBytes(byteArrayOf(3))
+        val uploads = manager()
+        assertEquals(2, uploads.sweepPartials())
+        assertFalse(File(partialDir, "vieja1.part").exists())
+        assertTrue(File(partialDir, "no-tocar.txt").exists())
+        assertEquals(0, uploads.sweepPartials())
+    }
+
+    @Test
     fun `chunks for unknown uploads are rejected and abort cleans partials`() {
         val uploads = manager()
         assertTrue(uploads.writeChunk("nadie", 0, b64("x".toByteArray())) is UploadManager.ChunkResult.Rejected)
