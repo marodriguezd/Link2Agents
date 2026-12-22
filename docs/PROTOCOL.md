@@ -345,7 +345,12 @@ del proceso de test — que antes tendía `adb forward`. Raíles:
   acepte. (La primera sonda pedía marcas de identidad en un
   `GET /` y falló contra un servicio real anunciado: su página de
   aterrizaje no se autonombra. Corregido en dispositivo el
-  22 dic 2026.)
+  22 dic 2026.) Y si el anuncio ya rotó fuera del buffer de
+  logcat (la app lleva un rato lanzada), queda una **tercera
+  ruta**: barrer los oyentes loopback sin dueño exigiendo
+  **identidad** de servicio VM — su respuesta `getVM` se nombra
+  a sí misma (`"type":"VM"`, `jsonrpc`) — con la puerta de
+  siempre delante: el proceso del paquete nombrado está vivo.
 - Sin destino a petición, sin otros hosts, sin túnel TCP
   genérico: si el uso no está en el catálogo de puentes, no se
   abre nada.

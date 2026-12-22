@@ -118,6 +118,8 @@ class EnlaceService : Service() {
                 probeObservation = {
                     com.marodriguezd.enlace.executor.SocketVmServiceProbe.lastObservation
                 },
+                identityProbe =
+                    com.marodriguezd.enlace.executor.SocketVmServiceProbe::verifyIdentity,
                 probe = com.marodriguezd.enlace.executor.SocketVmServiceProbe::verify,
             ),
             connector = com.marodriguezd.enlace.executor.SocketBridgeConnector(),

@@ -365,6 +365,7 @@ class ShellVmServiceResolver(
     private val announceProbeAttempts: Int = 4,
     private val announceProbeDelayMs: Long = 700,
     private val probeObservation: () -> String = { "" },
+    private val identityProbe: (String, Int) -> Boolean = { _, _ -> false },
     private val probe: (String, Int) -> Boolean,
 ) : VmServiceResolver {
 
@@ -430,10 +431,33 @@ class ShellVmServiceResolver(
                 )
             }
         }
+        // Tercera ruta: el anuncio de logcat es efímero (la app
+        // lanzada hace un rato ya lo rotó fuera del buffer) y ss no
+        // atribuye: queda el barrido de los oyentes loopback sin
+        // dueño exigiendo IDENTIDAD de servicio VM (la respuesta
+        // getVM de un servicio real se nombra a sí misma). La
+        // puerta de entrada sigue siendo que el proceso del
+        // paquete nombrado esté vivo (pidof, arriba).
+        var sweepNote = ""
+        if (ssResult.ok) {
+            val attributed = parseLoopbackListeners(ssResult.stdout, pids).toSet()
+            val unattributed = parseAllLoopbackListeners(ssResult.stdout)
+                .filter { it !in attributed }
+            for ((host, port) in unattributed) {
+                if (identityProbe(host, port)) {
+                    return VmServiceResolver.Result.Found(host, port)
+                }
+            }
+            if (unattributed.isNotEmpty()) {
+                sweepNote = " · sondeo sin atribuir: " +
+                    unattributed.joinToString { "${it.first}:${it.second}" } +
+                    " sin identidad VM"
+            }
+        }
         if (unverifiedCandidates.isNotEmpty()) {
             return VmServiceResolver.Result.Rejected(
                 "ningún oyente de $packageName respondió como servicio VM de Dart " +
-                    "(candidatos: ${unverifiedCandidates.joinToString { it.second.toString() }})",
+                    "(candidatos: ${unverifiedCandidates.joinToString { it.second.toString() }})$sweepNote",
             )
         }
         val ssNote = if (ssResult.ok) {
@@ -451,7 +475,7 @@ class ShellVmServiceResolver(
         }
         return VmServiceResolver.Result.Rejected(
             "el proceso de $packageName no escucha en loopback (servicio VM no activo)" +
-                "$ssNote · logcat del proceso: $logLines líneas, sin anuncio$sample",
+                "$ssNote · logcat del proceso: $logLines líneas, sin anuncio$sample$sweepNote",
         )
     }
 
@@ -489,6 +513,21 @@ class ShellVmServiceResolver(
             return host to port
         }
 
+        /** Every loopback listener endpoint, owner or not. */
+        fun parseAllLoopbackListeners(ssOutput: String): List<Pair<String, Int>> =
+            ssOutput.lineSequence()
+                .filter { it.contains("LISTEN") }
+                .mapNotNull { line ->
+                    val match = LOCAL_REGEX.find(line) ?: return@mapNotNull null
+                    val host = match.groupValues[1].ifEmpty { "::1" }
+                    val port = match.groupValues[2].toIntOrNull()
+                        ?: return@mapNotNull null
+                    host to port
+                }
+                .distinct()
+                .sortedBy { it.second }
+                .toList()
+
         /** What `ss` actually showed — the rejection detail is the only
          *  window into on-device discovery, so it carries the counts. */
         fun ssStats(ssOutput: String): String {
@@ -517,35 +556,59 @@ class ShellVmServiceResolver(
  */
 object SocketVmServiceProbe {
     private val MARKERS = listOf("dart vm", "vm_service", "observatory")
+    private val IDENTITY_MARKERS =
+        listOf("\"type\":\"vm\"", "\"type\": \"vm\"", "jsonrpc") + MARKERS
 
     /** What the last probe actually saw, for rejection details. */
     @Volatile
     var lastObservation: String = ""
         private set
 
+    /** Light probe for attributed endpoints: an HTTP speaker. */
     fun verify(host: String, port: Int): Boolean {
+        val head = httpGet(host, port, "/getVM") ?: return false
+        return head.startsWith("HTTP/") || MARKERS.any { it in head.lowercase() }
+    }
+
+    /**
+     * Identity probe for unattributed endpoints: the answer must
+     * name the Dart VM service itself (its `getVM` JSON carries
+     * `"type":"VM"` / `jsonrpc`; its landing names it too). An
+     * arbitrary local HTTP server does not pass.
+     */
+    fun verifyIdentity(host: String, port: Int): Boolean {
+        for (path in listOf("/getVM", "/")) {
+            val head = httpGet(host, port, path) ?: continue
+            if (IDENTITY_MARKERS.any { it in head.lowercase() }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun httpGet(host: String, port: Int, path: String): String? {
         val result = runCatching {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(host, port), 1_500)
                 socket.soTimeout = 1_500
                 val out = socket.getOutputStream()
-                out.write("GET /getVM HTTP/1.0\r\nHost: $host\r\n\r\n".toByteArray())
+                out.write("GET $path HTTP/1.0\r\nHost: $host\r\n\r\n".toByteArray())
                 out.flush()
                 val buffer = ByteArray(4_096)
                 val read = socket.getInputStream().read(buffer)
                 if (read <= 0) {
                     lastObservation = "$host:$port aceptó la conexión pero no respondió"
-                    false
+                    null
                 } else {
                     val head = String(buffer, 0, read, Charsets.UTF_8)
                     lastObservation = head.replace(Regex("\\s+"), " ").trim().take(90)
-                    head.startsWith("HTTP/") || MARKERS.any { it in head.lowercase() }
+                    head
                 }
             }
         }
         return result.getOrElse {
             lastObservation = "$host:$port: ${it.message ?: it.javaClass.simpleName}"
-            false
+            null
         }
     }
 }
