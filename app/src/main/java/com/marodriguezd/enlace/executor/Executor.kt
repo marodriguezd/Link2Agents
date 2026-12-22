@@ -19,7 +19,12 @@ class Executor(
     val downloads: DownloadStore = DownloadStore(),
 ) {
 
-    fun execute(order: Order, counterpart: String): OrderResult {
+    fun execute(
+        order: Order,
+        counterpart: String,
+        cmd: String = "",
+        batch: String = "",
+    ): OrderResult {
         val result = runCatching { dispatch(order) }
             .getOrElse { OrderResult(order.id, false, "error interno: ${it.message}") }
         history.record(
@@ -30,9 +35,115 @@ class Executor(
                 summary = summarize(order),
                 ok = result.ok,
                 detail = result.detail,
+                cmd = cmd,
+                batch = batch,
             ),
         )
         return result
+    }
+
+    /**
+     * Static validation of an order (piel TS design, P2): the
+     * closed-list and argument rails only — the same checks
+     * [execute] applies before running, shared with it so they
+     * cannot drift. Device-state gates (Shizuku granted,
+     * accessibility on, a password field's focus) are NOT checked
+     * here: they resolve at execution time and are recorded per
+     * command. Returns the rejection detail, or null when the order
+     * is acceptable. Batches are validated whole through this: one
+     * bad operation rejects the entire set before anything runs.
+     */
+    fun validate(order: Order): String? {
+        if (order.op == OP_PING) return null
+        if (order.op in SCREEN_OPS) {
+            return when (order.op) {
+                OP_TAP -> if (coordinate(order, "x") == null || coordinate(order, "y") == null) {
+                    "coordenada no válida"
+                } else {
+                    null
+                }
+                OP_SWIPE -> {
+                    val coordsOk = listOf("x1", "y1", "x2", "y2")
+                        .all { coordinate(order, it) != null }
+                    val duration = order.args["durationMs"]?.toLongOrNull() ?: 300L
+                    when {
+                        !coordsOk -> "coordenada no válida"
+                        duration !in 50..5_000 -> "durationMs fuera de rango (50–5000): $duration"
+                        else -> null
+                    }
+                }
+                OP_TYPE_TEXT -> {
+                    val text = order.args["text"].orEmpty()
+                    if (text.isBlank() || text.length > MAX_TYPE_CHARS) {
+                        "texto vacío o demasiado largo (máx $MAX_TYPE_CHARS)"
+                    } else {
+                        null
+                    }
+                }
+                OP_PRESS_KEY -> {
+                    val key = order.args["key"]?.trim().orEmpty()
+                    if (key !in ScreenGateway.KEYS) {
+                        "tecla fuera de la lista: $key"
+                    } else {
+                        null
+                    }
+                }
+                else -> null
+            }
+        }
+        if (order.op !in KNOWN_OPS) {
+            return "operación fuera de la lista cerrada: ${order.op}"
+        }
+        return when (order.op) {
+            OP_LAUNCH_APP -> checkLaunch(order)
+            OP_GRANT_PERMISSION, OP_REVOKE_PERMISSION -> checkPermission(order)
+            OP_UNINSTALL -> checkUninstall(order)
+            OP_INSTALL_FROM_PATH -> checkInstall(order)
+            OP_SHELL -> checkShell(order)
+            else -> "operación no implementada: ${order.op}"
+        }
+    }
+
+    private fun checkLaunch(order: Order): String? {
+        val pkg = order.args["package"]?.trim().orEmpty()
+        return if (!isValidPackageName(pkg)) "nombre de paquete no válido: $pkg" else null
+    }
+
+    private fun checkPermission(order: Order): String? {
+        val pkg = order.args["package"]?.trim().orEmpty()
+        val permission = order.args["permission"]?.trim().orEmpty()
+        if (!isFleetPackage(pkg)) return "permisos: solo paquetes de la flota ($pkg)"
+        if (!PERMISSION_REGEX.matches(permission)) return "permiso no válido: $permission"
+        return null
+    }
+
+    private fun checkUninstall(order: Order): String? {
+        val pkg = order.args["package"]?.trim().orEmpty()
+        if (pkg == OWN_PACKAGE) return "Enlace no se desinstala a sí mismo por el canal"
+        if (!isFleetPackage(pkg)) return "desinstalar: solo paquetes de la flota ($pkg)"
+        return null
+    }
+
+    private fun checkInstall(order: Order): String? {
+        val path = order.args["path"]?.trim().orEmpty()
+        val allowed = installAllowedDirs()
+        val underAllowedDir = allowed.any { dir ->
+            path.startsWith(dir.trimEnd('/') + "/")
+        }
+        return if (!underAllowedDir || !path.endsWith(".apk") || path.split('/').contains("..")) {
+            "ruta no permitida para instalar: $path (permitido: ${allowed.joinToString()})"
+        } else {
+            null
+        }
+    }
+
+    private fun checkShell(order: Order): String? {
+        val name = order.args["command"]?.trim().orEmpty()
+        return if (name !in Commands.SHELL_CATALOG) {
+            "comando shell fuera del catálogo: $name (hay: ${Commands.SHELL_CATALOG.keys.joinToString()})"
+        } else {
+            null
+        }
     }
 
     private fun dispatch(order: Order): OrderResult {
@@ -156,24 +267,17 @@ class Executor(
         OrderResult(order.id, false, "coordenada no válida: $name=${order.args[name]}")
 
     private fun launchApp(order: Order): OrderResult {
+        checkLaunch(order)?.let { return OrderResult(order.id, false, it) }
         val pkg = order.args["package"]?.trim().orEmpty()
-        if (!isValidPackageName(pkg)) {
-            return OrderResult(order.id, false, "nombre de paquete no válido: $pkg")
-        }
         val component = launchComponentResolver(pkg)
             ?: return OrderResult(order.id, false, "sin actividad lanzable para $pkg")
         return runCommand(order, Commands.launchApp(component), "lanzada $pkg")
     }
 
     private fun permission(order: Order, grant: Boolean): OrderResult {
+        checkPermission(order)?.let { return OrderResult(order.id, false, it) }
         val pkg = order.args["package"]?.trim().orEmpty()
         val permission = order.args["permission"]?.trim().orEmpty()
-        if (!isFleetPackage(pkg)) {
-            return OrderResult(order.id, false, "permisos: solo paquetes de la flota ($pkg)")
-        }
-        if (!PERMISSION_REGEX.matches(permission)) {
-            return OrderResult(order.id, false, "permiso no válido: $permission")
-        }
         val argv = if (grant) {
             Commands.grantPermission(pkg, permission)
         } else {
@@ -187,41 +291,21 @@ class Executor(
     }
 
     private fun uninstall(order: Order): OrderResult {
+        checkUninstall(order)?.let { return OrderResult(order.id, false, it) }
         val pkg = order.args["package"]?.trim().orEmpty()
-        if (pkg == OWN_PACKAGE) {
-            return OrderResult(order.id, false, "Enlace no se desinstala a sí mismo por el canal")
-        }
-        if (!isFleetPackage(pkg)) {
-            return OrderResult(order.id, false, "desinstalar: solo paquetes de la flota ($pkg)")
-        }
         return runCommand(order, Commands.uninstall(pkg), "desinstalada $pkg")
     }
 
     private fun installFromPath(order: Order): OrderResult {
+        checkInstall(order)?.let { return OrderResult(order.id, false, it) }
         val path = order.args["path"]?.trim().orEmpty()
-        val allowed = installAllowedDirs()
-        val underAllowedDir = allowed.any { dir ->
-            path.startsWith(dir.trimEnd('/') + "/")
-        }
-        if (!underAllowedDir || !path.endsWith(".apk") || path.split('/').contains("..")) {
-            return OrderResult(
-                order.id,
-                false,
-                "ruta no permitida para instalar: $path (permitido: ${allowed.joinToString()})",
-            )
-        }
         return runCommand(order, Commands.installFromPath(path), "instalado $path")
     }
 
     private fun shell(order: Order): OrderResult {
+        checkShell(order)?.let { return OrderResult(order.id, false, it) }
         val name = order.args["command"]?.trim().orEmpty()
-        val argv = Commands.SHELL_CATALOG[name]
-            ?: return OrderResult(
-                order.id,
-                false,
-                "comando shell fuera del catálogo: $name (hay: ${Commands.SHELL_CATALOG.keys.joinToString()})",
-            )
-        return runCommand(order, argv, "shell $name")
+        return runCommand(order, Commands.SHELL_CATALOG.getValue(name), "shell $name")
     }
 
     private fun runCommand(order: Order, argv: List<String>, okDetail: String): OrderResult {

@@ -90,6 +90,10 @@ class EnlaceService : Service() {
         )
         val orders = Executors.newSingleThreadScheduledExecutor()
         orderExecutor = orders
+        // Piel TS (P2): the command ledger over the same history —
+        // queue, dedupe, batches and sync all fold over this file.
+        val ledger = com.marodriguezd.enlace.executor.CommandLedger(history)
+        queueDepthSupplier = { ledger.queueDepth() }
         val uploadManager = UploadManager(
             partialDir = java.io.File(cacheDir, "uploads-partial"),
             inboxDir = java.io.File(cacheDir, "uploads"),
@@ -110,20 +114,48 @@ class EnlaceService : Service() {
                 EnlaceState.appendLog("Presencia enviada a petición de ${session.counterpart}")
             },
             onOrder = { session, frame ->
-                val order = Order.parse(frame)
-                if (order == null) {
-                    EnlaceState.appendLog("Orden mal formada de ${session.counterpart}: ignorada")
-                } else {
-                    orders.execute {
-                        val result = executor.execute(order, session.counterpart ?: "?")
-                        session.send(result.toJson())
-                        EnlaceState.history.value = history.load()
-                        EnlaceState.appendLog(
-                            "Orden ${order.op} de ${session.counterpart}: " +
-                                if (result.ok) "OK — ${result.detail}" else "RECHAZADA — ${result.detail}",
-                        )
-                    }
+                handleOrderFrame(session, frame, executor, ledger, orders, history)
+            },
+            onBatch = { session, frame ->
+                handleBatchFrame(session, frame, executor, ledger, orders, history)
+            },
+            onBatchStatus = { session, frame ->
+                val batchId = frame.optString("batch")
+                val states = ledger.batchStates(batchId)
+                val opsJson = org.json.JSONArray()
+                states.forEach { state ->
+                    opsJson.put(
+                        org.json.JSONObject()
+                            .put("cmd", state.cmd)
+                            .put("op", state.op)
+                            .put("status", state.status)
+                            .put("ok", state.ok)
+                            .put("detail", state.detail),
+                    )
                 }
+                session.send(
+                    org.json.JSONObject()
+                        .put("type", "batch_status")
+                        .put("batch", batchId)
+                        .put(
+                            "done",
+                            states.isNotEmpty() && states.all { it.status == "done" },
+                        )
+                        .put("ops", opsJson)
+                        .toString(),
+                )
+            },
+            onSyncHistory = { session, frame ->
+                val entries = ledger.since(frame.optLong("sinceSeq"))
+                val array = org.json.JSONArray()
+                entries.forEach { array.put(org.json.JSONObject(it.toJson())) }
+                session.send(
+                    org.json.JSONObject()
+                        .put("type", "history_sync")
+                        .put("entries", array)
+                        .put("lastSeq", ledger.lastSeq())
+                        .toString(),
+                )
             },
             onUpload = { session, frame ->
                 orders.execute {
@@ -273,6 +305,175 @@ class EnlaceService : Service() {
     }
 
     /** One upload frame (piece 2 of F2): start/chunk/finish with acks. */
+    /**
+     * One order frame through the command queue (piel TS design,
+     * P2): the command id (`cmd`, generated when the client did not
+     * send one) is the command's name forever. A command already
+     * done is answered from the ledger — never executed twice; one
+     * already queued gets its ack again; a new one is recorded as
+     * accepted, acked, and executed from the single-thread queue.
+     * The result is sent if the session is still there; the record
+     * persists either way and is collected via sync_history.
+     */
+    private fun handleOrderFrame(
+        session: EnlaceListener.Session,
+        frame: org.json.JSONObject,
+        executor: com.marodriguezd.enlace.executor.Executor,
+        ledger: com.marodriguezd.enlace.executor.CommandLedger,
+        orders: java.util.concurrent.ExecutorService,
+        history: OperationHistory,
+    ) {
+        val order = Order.parse(frame)
+        if (order == null) {
+            EnlaceState.appendLog("Orden mal formada de ${session.counterpart}: ignorada")
+            return
+        }
+        val counterpart = session.counterpart ?: "?"
+        val cmd = frame.optString("cmd").ifBlank {
+            java.util.UUID.randomUUID().toString()
+        }
+        val state = ledger.stateOf(cmd)
+        when (state?.status) {
+            "done" -> {
+                session.send(
+                    com.marodriguezd.enlace.executor.OrderResult(
+                        order.id, state.ok, state.detail, cmd = cmd, deduped = true,
+                    ).toJson(),
+                )
+                EnlaceState.appendLog(
+                    "Orden ${order.op} de $counterpart: duplicada (cmd $cmd), " +
+                        "resultado del registro, sin re-ejecutar",
+                )
+            }
+            "queued" -> session.send(ackJson(order.id, cmd))
+            else -> {
+                if (!ledger.acceptIfNew(cmd, "", order, counterpart)) {
+                    session.send(ackJson(order.id, cmd))
+                    return
+                }
+                session.send(ackJson(order.id, cmd))
+                orders.execute {
+                    val result = executor.execute(order, counterpart, cmd = cmd)
+                    runCatching { session.send(result.copy(cmd = cmd).toJson()) }
+                    EnlaceState.history.value = history.load()
+                    EnlaceState.appendLog(
+                        "Orden ${order.op} de $counterpart: " +
+                            if (result.ok) {
+                                "OK — ${result.detail}"
+                            } else {
+                                "RECHAZADA — ${result.detail}"
+                            },
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * One batch frame (piel TS design, P2): the set is validated
+     * whole through the executor's static rails — one bad operation
+     * rejects the entire set and nothing runs. Accepted sets are
+     * recorded command by command and executed from the same queue,
+     * independent of the delivering session.
+     */
+    private fun handleBatchFrame(
+        session: EnlaceListener.Session,
+        frame: org.json.JSONObject,
+        executor: com.marodriguezd.enlace.executor.Executor,
+        ledger: com.marodriguezd.enlace.executor.CommandLedger,
+        orders: java.util.concurrent.ExecutorService,
+        history: OperationHistory,
+    ) {
+        val counterpart = session.counterpart ?: "?"
+        val batchId = frame.optString("batch").ifBlank {
+            java.util.UUID.randomUUID().toString()
+        }
+        val opsJson = frame.optJSONArray("ops")
+        val parsed = mutableListOf<Pair<String, Order>>()
+        var error: String? = null
+        if (opsJson == null || opsJson.length() == 0) {
+            error = "conjunto vacío"
+        } else {
+            for (i in 0 until opsJson.length()) {
+                val element = opsJson.optJSONObject(i)
+                val wrapped = org.json.JSONObject()
+                    .put("type", "order")
+                    .put("id", "$batchId/$i")
+                    .put("op", element?.optString("op") ?: "")
+                    .put("args", element?.optJSONObject("args") ?: org.json.JSONObject())
+                val order = Order.parse(wrapped)
+                if (order == null) {
+                    error = "operación $i mal formada"
+                    break
+                }
+                val validationError = executor.validate(order)
+                if (validationError != null) {
+                    error = "operación ${order.op}: $validationError"
+                    break
+                }
+                val cmd = element?.optString("cmd")?.ifBlank { null }
+                    ?: java.util.UUID.randomUUID().toString()
+                parsed += cmd to order
+            }
+        }
+        if (error != null) {
+            history.record(
+                OperationHistory.Entry(
+                    timestampMs = System.currentTimeMillis(),
+                    counterpart = counterpart,
+                    op = "batch",
+                    summary = "conjunto $batchId (${parsed.size} operaciones leídas)",
+                    ok = false,
+                    detail = "conjunto rechazado entero: $error",
+                    batch = batchId,
+                ),
+            )
+            EnlaceState.history.value = history.load()
+            session.send(batchAckJson(batchId, accepted = false, detail = error))
+            EnlaceState.appendLog("Conjunto $batchId de $counterpart RECHAZADO: $error")
+            return
+        }
+        parsed.forEach { (cmd, order) ->
+            ledger.acceptIfNew(cmd, batchId, order, counterpart)
+        }
+        session.send(
+            batchAckJson(batchId, accepted = true, count = parsed.size),
+        )
+        EnlaceState.appendLog(
+            "Conjunto $batchId de $counterpart aceptado: ${parsed.size} operaciones en cola",
+        )
+        parsed.forEach { (cmd, order) ->
+            if (ledger.stateOf(cmd)?.status == "done") return@forEach
+            orders.execute {
+                val result = executor.execute(order, counterpart, cmd = cmd, batch = batchId)
+                runCatching { session.send(result.copy(cmd = cmd).toJson()) }
+                EnlaceState.history.value = history.load()
+            }
+        }
+    }
+
+    private fun ackJson(id: String, cmd: String): String =
+        org.json.JSONObject()
+            .put("type", "ack")
+            .put("id", id)
+            .put("cmd", cmd)
+            .toString()
+
+    private fun batchAckJson(
+        batchId: String,
+        accepted: Boolean,
+        count: Int = 0,
+        detail: String? = null,
+    ): String {
+        val json = org.json.JSONObject()
+            .put("type", "batch_ack")
+            .put("batch", batchId)
+            .put("accepted", accepted)
+        if (accepted) json.put("count", count)
+        if (detail != null) json.put("detail", detail)
+        return json.toString()
+    }
+
     private fun handleUpload(
         session: EnlaceListener.Session,
         frame: org.json.JSONObject,
@@ -371,11 +572,16 @@ class EnlaceService : Service() {
         }
     }
 
+    /** Set in onCreate to the ledger's live queue depth (P2). */
+    @Volatile
+    private var queueDepthSupplier: () -> Int = { 0 }
+
     private fun presenceJson(snapshot: PresenceSnapshot): String = Presence.buildJson(
         snapshot = snapshot,
         deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
         appVersion = BuildConfig.VERSION_NAME,
         timestampEpochMs = System.currentTimeMillis(),
+        queueDepth = queueDepthSupplier(),
     )
 
     override fun onDestroy() {

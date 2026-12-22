@@ -45,6 +45,69 @@ class ExecutorTest {
         Order(id = "1", op = op, args = mapOf(*args))
 
     @Test
+    fun `validate accepts well-formed orders without executing`() {
+        val runner = FakeRunner()
+        val exec = executor(runner)
+        assertEquals(null, exec.validate(order(Executor.OP_PING)))
+        assertEquals(
+            null,
+            exec.validate(
+                order(
+                    Executor.OP_GRANT_PERMISSION,
+                    "package" to "com.marodriguezd.aura",
+                    "permission" to "android.permission.POST_NOTIFICATIONS",
+                ),
+            ),
+        )
+        assertEquals(
+            null,
+            exec.validate(order(Executor.OP_TAP, "x" to "10", "y" to "20")),
+        )
+        assertTrue(runner.commands.isEmpty())
+    }
+
+    @Test
+    fun `validate rejects what execute would reject`() {
+        val exec = executor(FakeRunner())
+        assertTrue(exec.validate(order("no_existe"))!!.contains("lista cerrada"))
+        assertTrue(
+            exec.validate(
+                order(
+                    Executor.OP_GRANT_PERMISSION,
+                    "package" to "com.otra.app",
+                    "permission" to "android.permission.CAMERA",
+                ),
+            )!!.contains("flota"),
+        )
+        assertTrue(
+            exec.validate(
+                order(Executor.OP_INSTALL_FROM_PATH, "path" to "/sdcard/x.apk"),
+            )!!.contains("ruta no permitida"),
+        )
+        assertTrue(
+            exec.validate(order(Executor.OP_TAP, "x" to "99999", "y" to "0")) != null,
+        )
+        assertTrue(
+            exec.validate(order(Executor.OP_PRESS_KEY, "key" to "power")) != null,
+        )
+        assertTrue(
+            exec.validate(order(Executor.OP_UNINSTALL, "package" to "com.marodriguezd.enlace")) !=
+                null,
+        )
+    }
+
+    @Test
+    fun `validate does not consult device state gates`() {
+        // Shizuku down: execute() would refuse, validate() must not —
+        // batch acceptance is static; the gate resolves at execution.
+        val exec = executor(FakeRunner(), shizuku = false)
+        assertEquals(
+            null,
+            exec.validate(order(Executor.OP_LAUNCH_APP, "package" to "com.marodriguezd.aura")),
+        )
+    }
+
+    @Test
     fun `ping answers without shizuku`() {
         val runner = FakeRunner()
         val result = executor(runner, shizuku = false)
