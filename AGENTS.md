@@ -120,10 +120,26 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   El servidor Python queda como **implementación de referencia**
   probada y posible anfitrión futuro si la plataforma acepta
   entrantes; el extremo de Astel pasa a ser un cliente Python que
-  reutiliza su registro de presencia y su lógica de viveza. La
-  implementación del oyente en la app es la siguiente pieza de F1
-  (sustituye al `ChannelClient` saliente; el modo presencia local
-  queda como reserva cuando Tailscale esté caído).
+  reutiliza su registro de presencia y su lógica de viveza.
+  **Oyente implementado el 22 dic 2026** (la pieza siguiente de F1):
+  `EnlaceListener` + `MiniWsServer` viven en el servicio en primer
+  plano y escuchan solo en la dirección Tailscale descubierta en
+  tiempo de ejecución (`TailnetAddress`; si no hay, modo presencia
+  local); tokens por contraparte con gestión completa en la app
+  (`CounterpartStore`/`CounterpartAuth`: crear, copiar, revocar);
+  presencia cada 30 s a las sesiones autenticadas y respuesta a
+  `presence_request`; stay alive espejado sobre el silencio entrante.
+  El cliente de Astel está en `server/enlace_server/client.py`
+  (marca con backoff, ack por presencia, registro consultable,
+  `SilenceTracker` reutilizada). **Sin librería WebSocket en la app:**
+  Java-WebSocket 1.6.0 (última estable) trae el CVE-2026-90584 sin
+  corrección publicada y no pasa la norma de dependencias de la flota;
+  `MiniWsServer` es una implementación propia mínima de RFC 6455 con
+  las defensas por diseño (evaluación completa en
+  `docs/dependencias.md`). OkHttp salió del proyecto con el
+  `ChannelClient`. Verificación sin el A059: 30 tests de app (incluido
+  el protocolo del oyente en loopback) + 10 del paquete Python
+  (cliente contra oyente falso equivalente).
 - **F2 — Ejecutor Shizuku:** instalar/desinstalar, lanzar, permisos, shell,
   capturas; historial visible y rieles del §2 mecanizados.
 - **F3 — Integración con el protocolo de pasadas:** la app reporta los

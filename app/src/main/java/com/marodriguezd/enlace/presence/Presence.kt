@@ -15,8 +15,8 @@ data class PresenceSnapshot(
     val shizukuPackage: String?,
 )
 
-/** Builds the heartbeat message of the channel protocol (see docs/PROTOCOL.md). */
-object Heartbeat {
+/** Builds the presence frame of the channel protocol (see docs/PROTOCOL.md). */
+object Presence {
 
     fun buildJson(
         snapshot: PresenceSnapshot,
@@ -25,7 +25,7 @@ object Heartbeat {
         timestampEpochMs: Long,
     ): String {
         val json = JSONObject()
-        json.put("type", "heartbeat")
+        json.put("type", "presence")
         json.put("ts", timestampEpochMs)
         json.put("device", deviceModel)
         json.put("appVersion", appVersion)
@@ -39,16 +39,6 @@ object Heartbeat {
         if (snapshot.shizukuPackage != null) {
             json.put("shizukuPackage", snapshot.shizukuPackage)
         }
-        return json.toString()
-    }
-
-    fun buildAuthJson(token: String, deviceModel: String, appVersion: String): String {
-        val json = JSONObject()
-        json.put("type", "auth")
-        json.put("token", token)
-        json.put("device", deviceModel)
-        json.put("app", "Enlace")
-        json.put("appVersion", appVersion)
         return json.toString()
     }
 }

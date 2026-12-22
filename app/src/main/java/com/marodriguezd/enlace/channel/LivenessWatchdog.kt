@@ -3,13 +3,14 @@ package com.marodriguezd.enlace.channel
 /**
  * Bidirectional stay-alive (Miguel's design note, 2026-12-22 00:46): both
  * ends ping and both ends watch. If the connected peer stays silent longer
- * than [SILENCE_THRESHOLD_MS], it is presumed stopped — the app flags it on
- * the device and forces a reconnect; the VM side applies the same rule to
- * the app's heartbeats (see docs/PROTOCOL.md).
+ * than [SILENCE_THRESHOLD_MS], it is presumed stopped and flagged. With
+ * the inverted channel (docs/PROTOCOL.md) the app applies this to a
+ * connected counterpart that goes quiet, and Astel's client applies the
+ * same rule to the app's presence frames.
  *
  * Pure logic, unit-tested. A peer that has never answered since the current
  * connection opened is judged from the connection's start time, so a dead
- * server is detected one window after connecting, not never.
+ * peer is detected one window after connecting, not never.
  */
 object LivenessWatchdog {
 

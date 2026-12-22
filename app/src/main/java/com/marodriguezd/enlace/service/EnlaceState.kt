@@ -1,20 +1,22 @@
 package com.marodriguezd.enlace.service
 
-import com.marodriguezd.enlace.channel.ChannelState
+import com.marodriguezd.enlace.channel.ListenerState
 import com.marodriguezd.enlace.presence.PresenceSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Live state of [EnlaceService], shared with the UI in the same process. */
 data class ServiceState(
     val running: Boolean = false,
-    val channelState: ChannelState = ChannelState.DISCONNECTED,
-    val channelDetail: String = "",
-    val lastHeartbeatEpochMs: Long = 0L,
+    val listenerState: ListenerState = ListenerState.STOPPED,
+    val listenerDetail: String = "",
+    val lastPresenceEpochMs: Long = 0L,
     val lastSnapshot: PresenceSnapshot? = null,
-    /** Last frame received from the VM; 0 if none on the current connection. */
+    /** Last frame received from a connected counterpart; 0 if none. */
     val lastInboundEpochMs: Long = 0L,
-    /** True when the VM has been silent beyond the stay-alive threshold. */
-    val serverSilent: Boolean = false,
+    /** True when a connected counterpart has been silent beyond the threshold. */
+    val clientSilent: Boolean = false,
+    /** Names of the counterparts with an authenticated session right now. */
+    val connectedCounterparts: List<String> = emptyList(),
 )
 
 object EnlaceState {

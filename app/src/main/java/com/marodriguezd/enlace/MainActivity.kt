@@ -32,16 +32,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.marodriguezd.enlace.config.BatteryExemption
+import com.marodriguezd.enlace.config.CounterpartStore
 import com.marodriguezd.enlace.config.EnlaceConfig
-import com.marodriguezd.enlace.config.TokenStore
 import com.marodriguezd.enlace.presence.PresenceProbe
 import com.marodriguezd.enlace.service.EnlaceService
 import com.marodriguezd.enlace.service.EnlaceState
@@ -49,12 +47,6 @@ import com.marodriguezd.enlace.ui.EnlaceTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-/** Masks every character of the token field without keeping the clear text on screen. */
-private object MaskAllTransformation : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText =
-        TransformedText(AnnotatedString("•".repeat(text.length)), OffsetMapping.Identity)
-}
 
 class MainActivity : ComponentActivity() {
 
@@ -85,19 +77,27 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun formatTime(epochMs: Long): String =
+    if (epochMs > 0) {
+        SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date(epochMs))
+    } else {
+        "—"
+    }
+
 @Composable
 private fun MainScreen(batteryExempt: Boolean) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val config = remember { EnlaceConfig(context) }
-    val tokenStore = remember { TokenStore(context) }
+    val counterpartStore = remember { CounterpartStore(context) }
     val serviceState by EnlaceState.state.collectAsState()
     val log by EnlaceState.log.collectAsState()
 
-    var endpoint by remember { mutableStateOf(config.endpoint) }
-    var token by remember { mutableStateOf("") }
-    var hasToken by remember { mutableStateOf(tokenStore.hasToken()) }
     var keepAwake by remember { mutableStateOf(config.keepAwake) }
     var snapshot by remember { mutableStateOf(PresenceProbe(context).snapshot()) }
+    var counterparts by remember { mutableStateOf(counterpartStore.names()) }
+    var newName by remember { mutableStateOf("") }
+    var justCreated by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     Column(
         modifier = Modifier
@@ -108,8 +108,9 @@ private fun MainScreen(batteryExempt: Boolean) {
     ) {
         Text("Enlace", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "Canal saliente hacia la VM de Astel por Tailscale. " +
-                "F1: presencia y latido. El ejecutor Shizuku llega en F2.",
+            "El endpoint del canal vive en este teléfono: Enlace escucha " +
+                "solo en su dirección Tailscale y Astel se conecta desde su " +
+                "VM. F1: oyente y presencia. El ejecutor Shizuku llega en F2.",
             style = MaterialTheme.typography.bodyMedium,
         )
 
@@ -120,29 +121,25 @@ private fun MainScreen(batteryExempt: Boolean) {
             ) {
                 Text("Estado", style = MaterialTheme.typography.titleMedium)
                 Text("Servicio: ${if (serviceState.running) "activo" else "detenido"}")
-                Text("Canal: ${serviceState.channelState} — ${serviceState.channelDetail}")
-                val last = serviceState.lastHeartbeatEpochMs
+                Text("Oyente: ${serviceState.listenerState} — ${serviceState.listenerDetail}")
                 Text(
-                    "Último latido: " +
-                        if (last > 0) {
-                            SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date(last))
+                    "Contrapartes conectadas: " +
+                        serviceState.connectedCounterparts.ifEmpty { listOf("ninguna") }
+                            .joinToString(", "),
+                )
+                Text("Última presencia: ${formatTime(serviceState.lastPresenceEpochMs)}")
+                Text(
+                    "Último frame de una contraparte: " +
+                        if (serviceState.lastInboundEpochMs > 0) {
+                            formatTime(serviceState.lastInboundEpochMs)
                         } else {
-                            "—"
+                            "ninguno en esta sesión"
                         },
                 )
-                val lastIn = serviceState.lastInboundEpochMs
-                Text(
-                    "Última respuesta del servidor: " +
-                        if (lastIn > 0) {
-                            SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date(lastIn))
-                        } else {
-                            "ninguna en esta conexión"
-                        },
-                )
-                if (serviceState.serverSilent) {
+                if (serviceState.clientSilent) {
                     Text(
-                        "⚠ Servidor en silencio desde hace más de 5 min: " +
-                            "se presume parado y se está reconectando.",
+                        "⚠ La contraparte conectada lleva más de 5 min en " +
+                            "silencio: se presume parada.",
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -172,55 +169,92 @@ private fun MainScreen(batteryExempt: Boolean) {
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Emparejamiento", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(
-                    value = endpoint,
-                    onValueChange = { endpoint = it },
-                    label = { Text("Endpoint WebSocket de la VM (ws://… por Tailscale)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = token,
-                    onValueChange = { token = it },
-                    label = {
-                        Text(
-                            if (hasToken) {
-                                "Token de emparejamiento (guardado; escribe solo para cambiarlo)"
-                            } else {
-                                "Token de emparejamiento (se introduce una vez)"
-                            },
-                        )
-                    },
-                    singleLine = true,
-                    visualTransformation = MaskAllTransformation,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = keepAwake, onCheckedChange = { keepAwake = it })
-                    Text("Mantener despierto durante la pasada (wake lock)")
-                }
-                Button(
-                    onClick = {
-                        config.endpoint = endpoint
-                        config.keepAwake = keepAwake
-                        if (token.isNotBlank()) {
-                            tokenStore.save(token)
-                            token = ""
-                            hasToken = true
-                        }
-                        EnlaceState.appendLog("Configuración guardada")
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Guardar")
-                }
+                Text("Contrapartes", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "El token se guarda cifrado con Android Keystore en el " +
-                        "almacenamiento privado de la app. Nunca sale del móvil " +
-                        "salvo como primer mensaje del canal, hacia la VM.",
+                    "Cada contraparte tiene su propio token, revocable por " +
+                        "separado. El token se guarda cifrado con Android " +
+                        "Keystore; cópialo una vez al extremo de la contraparte.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (counterparts.isEmpty()) {
+                    Text("Todavía no hay contrapartes: crea la de Astel para abrir el canal.")
+                }
+                counterparts.forEach { name ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(name, modifier = Modifier.weight(1f))
+                        OutlinedButton(
+                            onClick = {
+                                counterpartStore.tokenOf(name)?.let {
+                                    clipboard.setText(AnnotatedString(it))
+                                }
+                            },
+                        ) { Text("Copiar token") }
+                        OutlinedButton(
+                            onClick = {
+                                counterpartStore.revoke(name)
+                                counterparts = counterpartStore.names()
+                                if (justCreated?.first == name) justCreated = null
+                                EnlaceState.appendLog("Contraparte revocada: $name")
+                            },
+                        ) { Text("Revocar") }
+                    }
+                }
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Nombre de la nueva contraparte (p. ej. VM de Astel)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = {
+                        val name = newName.trim()
+                        val token = counterpartStore.create(name)
+                        counterparts = counterpartStore.names()
+                        justCreated = name to token
+                        newName = ""
+                        EnlaceState.appendLog("Contraparte creada: $name")
+                    },
+                    enabled = newName.isNotBlank() && newName.trim() !in counterparts,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Crear contraparte")
+                }
+                justCreated?.let { (name, token) ->
+                    Text("Token de «$name» (cópialo al extremo de Astel):")
+                    Text(token, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { clipboard.setText(AnnotatedString(token)) },
+                        ) { Text("Copiar") }
+                        OutlinedButton(onClick = { justCreated = null }) {
+                            Text("Ocultar")
+                        }
+                    }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Ajustes", style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = keepAwake,
+                        onCheckedChange = {
+                            keepAwake = it
+                            config.keepAwake = it
+                        },
+                    )
+                    Text("Mantener despierto durante la pasada (wake lock)")
+                }
                 if (batteryExempt) {
                     Text("Batería: exenta de optimización (el sistema no matará el servicio)")
                 } else {
