@@ -63,6 +63,27 @@ que el modo vigilante de la flota, dentro del canal.
   enviado y de la última respuesta recibida; «se están haciendo cosas» se
   comprueba mirando esos dos relojes, no creyendo a nadie.
 
+## Servidor (VM de Astel, implementado el 22 dic 2026)
+
+Código en `server/` (Python + uv, paquete `enlace_server`), con su
+README de explotación. Puerto **8787**, ruta WebSocket **`/enlace`**;
+escucha solo en la dirección que fije `ENLACE_BIND` (por la decisión A,
+solo Tailscale: sin superficie pública). Autentica el primer frame con
+el token de emparejamiento (comparación en tiempo constante; rechazo =
+cierre 1008), responde `ack` a cada latido, evalúa el silencio cada
+15 s y mantiene el registro de presencia en
+`~/.local/share/enlace-server/presence.json`, consultable también por
+HTTP: `GET /presence` con `Authorization: Bearer <token>` y `GET
+/health` sin token, en el mismo puerto. Corre como servicio systemd
+supervisado (`server/install.sh`, `Restart=always`).
+
+⚠️ **Despliegue en la tailnet pendiente de decisión de alojamiento**
+(22 dic 2026): el cliente Tailscale de la VM de Astel es de solo salida
+y no acepta conexiones entrantes, así que la VM no puede alojar el
+servidor de momento; el servicio queda verificado en local
+(`ENLACE_BIND=127.0.0.1`). Detalle y opción recomendada (el portátil de
+Miguel como anfitrión) en `server/README.md`.
+
 ## Órdenes (F2, aún no implementadas)
 
 En F1 la app solo registra los mensajes entrantes en su registro visible.

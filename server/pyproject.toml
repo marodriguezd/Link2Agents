@@ -1,0 +1,23 @@
+[project]
+name = "enlace-server"
+version = "0.1.0"
+description = "Servidor WebSocket de Enlace (F1): el extremo de la VM del canal con la app."
+requires-python = ">=3.12"
+dependencies = [
+    "websockets>=15.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["enlace_server"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
