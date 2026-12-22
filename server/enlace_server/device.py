@@ -45,6 +45,12 @@ CHUNK_BYTES = 24 * 1024
 ORDER_TIMEOUT_S = 180.0
 ACK_TIMEOUT_S = 30.0
 
+# Puentes de flujo (mecanismo general; uso vm_service_tunnel):
+# ventana y trozo espejo de BridgeManager en la app.
+BRIDGE_WINDOW = 8
+BRIDGE_CHUNK_BYTES = 16 * 1024
+BRIDGE_USE_VM_SERVICE = "vm_service_tunnel"
+
 
 class DeviceError(Exception):
     """La operación no pudo completarse (transporte o respuesta de la app)."""
@@ -64,6 +70,9 @@ class DeviceSession:
         self._batch_status: dict[str, asyncio.Future] = {}
         self._sync_waiter: asyncio.Future | None = None
         self._cmd_acks: dict[str, dict] = {}
+        # Puentes de flujo: aperturas en espera y túneles vivos.
+        self._bridge_open: dict[str, asyncio.Future] = {}
+        self._tunnels: dict[str, VmTunnel] = {}
 
     async def __aenter__(self) -> "DeviceSession":
         self._ws = await connect(self.config.uri, proxy=self.config.proxy)
@@ -81,6 +90,8 @@ class DeviceSession:
         return self
 
     async def __aexit__(self, *exc) -> None:
+        for tunnel in list(self._tunnels.values()):
+            await tunnel.close()
         if self._reader:
             self._reader.cancel()
         if self._ws:
@@ -94,6 +105,9 @@ class DeviceSession:
                 await self._on_frame(raw)
         except Exception:  # la conexión cayó: los futuros pendientes fallan
             for future in self._results.values():
+                if not future.done():
+                    future.set_exception(DeviceError("la conexión con la app se cerró"))
+            for future in self._bridge_open.values():
                 if not future.done():
                     future.set_exception(DeviceError("la conexión con la app se cerró"))
             for state in self._downloads.values():
@@ -130,6 +144,24 @@ class DeviceSession:
         elif kind == "history_sync":
             if self._sync_waiter is not None and not self._sync_waiter.done():
                 self._sync_waiter.set_result(frame)
+        elif kind == "bridge_ack":
+            bridge = str(frame.get("bridge"))
+            if "upto" in frame:
+                tunnel = self._tunnels.get(bridge)
+                if tunnel is not None:
+                    tunnel.on_ack(int(frame["upto"]))
+            else:
+                future = self._bridge_open.pop(bridge, None)
+                if future and not future.done():
+                    future.set_result(frame)
+        elif kind == "bridge_data":
+            tunnel = self._tunnels.get(str(frame.get("bridge")))
+            if tunnel is not None:
+                await tunnel.on_data(int(frame.get("seq", -1)), str(frame.get("data", "")))
+        elif kind == "bridge_close":
+            tunnel = self._tunnels.get(str(frame.get("bridge")))
+            if tunnel is not None:
+                await tunnel.on_peer_close(str(frame.get("reason") or ""))
         elif kind == "upload_ack":
             queue = self._upload_acks.get(str(frame.get("uploadId")))
             if queue:
@@ -234,6 +266,66 @@ class DeviceSession:
             self._sync_waiter = None
             raise DeviceError("sin history_sync de la app") from None
 
+    # -- puentes de flujo (mecanismo general) ----------------------------
+
+    async def _open_bridge(
+        self, use: str, args: dict[str, str], timeout: float = ACK_TIMEOUT_S
+    ) -> tuple[str, dict]:
+        """Abre un puente con un uso del catálogo; devuelve (bridge, ack)."""
+        bridge = uuid.uuid4().hex
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._bridge_open[bridge] = future
+        await self._ws.send(
+            json.dumps({"type": "bridge_open", "bridge": bridge, "use": use, "args": args})
+        )
+        try:
+            ack = await asyncio.wait_for(future, timeout)
+        except asyncio.TimeoutError:
+            self._bridge_open.pop(bridge, None)
+            raise DeviceError(f"sin bridge_ack para {use} en {timeout}s") from None
+        if not ack.get("ok"):
+            raise DeviceError(f"puente {use} rechazado: {ack.get('detail')}")
+        return bridge, ack
+
+    async def open_vm_tunnel(
+        self, package: str, timeout: float = ACK_TIMEOUT_S
+    ) -> "VmTunnel":
+        """El cable del runner: un oyente local que puentea al servicio VM.
+
+        Abre el uso `vm_service_tunnel` para un paquete de la flota y
+        levanta un servidor TCP en 127.0.0.1 (puerto efímero) en esta
+        máquina: el runner apunta a `tunnel.uri()` como antes
+        apuntaba al `adb forward`. La app descubre y verifica el
+        puerto del servicio VM en el teléfono; aquí nunca se nombra.
+        """
+        bridge, ack = await self._open_bridge(
+            BRIDGE_USE_VM_SERVICE, {"package": package}, timeout
+        )
+        tunnel = VmTunnel(self, bridge, remote_port=int(ack.get("port") or 0))
+        await tunnel.start()
+        self._tunnels[bridge] = tunnel
+        return tunnel
+
+    async def _send_bridge_data(self, bridge: str, seq: int, data: bytes) -> None:
+        await self._ws.send(
+            json.dumps(
+                {
+                    "type": "bridge_data",
+                    "bridge": bridge,
+                    "seq": seq,
+                    "data": base64.b64encode(data).decode(),
+                }
+            )
+        )
+
+    async def _send_bridge_ack(self, bridge: str, upto: int) -> None:
+        await self._ws.send(
+            json.dumps({"type": "bridge_ack", "bridge": bridge, "ok": True, "upto": upto})
+        )
+
+    async def _send_bridge_close(self, bridge: str) -> None:
+        await self._ws.send(json.dumps({"type": "bridge_close", "bridge": bridge}))
+
     async def order_checked(
         self, op: str, args: dict[str, str] | None = None, timeout: float = ORDER_TIMEOUT_S
     ) -> dict:
@@ -327,6 +419,116 @@ class DeviceSession:
     async def screen_tree(self) -> str:
         result = await self.order_checked("screen_tree")
         return str(result.get("output") or "")
+
+
+class VmTunnel:
+    """Un puente vivo: oyente TCP local ⇄ frames bridge_* ⇄ el teléfono.
+
+    Una sola conexión TCP se acepta (la del runner); el flujo va
+    con la misma ventana que aplica la app (BRIDGE_WINDOW trozos
+    sin acuse acumulativo como máximo). `close()` avisa al teléfono;
+    si el teléfono cierra, el oyente local cae con él.
+    """
+
+    def __init__(self, session: DeviceSession, bridge: str, remote_port: int) -> None:
+        self._session = session
+        self.bridge = bridge
+        self.remote_port = remote_port
+        self._server: asyncio.Server | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._send_seq = 0
+        self._expected_seq = 0
+        self._last_ack = -1
+        self._ack_event = asyncio.Event()
+        self.closed = False
+        self.port = 0
+
+    async def start(self) -> None:
+        self._server = await asyncio.start_server(self._on_tcp, "127.0.0.1", 0)
+        self.port = int(self._server.sockets[0].getsockname()[1])
+
+    def uri(self, token: str = "") -> str:
+        """La URI del servicio VM tal como la espera el runner."""
+        return f"http://127.0.0.1:{self.port}/" + (f"{token}/" if token else "")
+
+    async def _on_tcp(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        if self._writer is not None or self.closed:
+            writer.close()
+            return
+        self._writer = writer
+        try:
+            while True:
+                data = await reader.read(BRIDGE_CHUNK_BYTES)
+                if not data:
+                    break
+                seq = self._send_seq
+                # Ventana: no correr más de BRIDGE_WINDOW sin acuse.
+                while seq > self._last_ack + BRIDGE_WINDOW and not self.closed:
+                    self._ack_event.clear()
+                    try:
+                        await asyncio.wait_for(self._ack_event.wait(), ACK_TIMEOUT_S)
+                    except asyncio.TimeoutError:
+                        raise DeviceError("el teléfono no acusa recibo del puente") from None
+                if self.closed:
+                    break
+                await self._session._send_bridge_data(self.bridge, seq, data)
+                self._send_seq += 1
+        except (DeviceError, ConnectionError, asyncio.CancelledError):
+            pass
+        finally:
+            if self._writer is writer:
+                self._writer = None
+            writer.close()
+
+    def on_ack(self, upto: int) -> None:
+        if upto > self._last_ack:
+            self._last_ack = upto
+            self._ack_event.set()
+
+    async def on_data(self, seq: int, base64_data: str) -> None:
+        if seq != self._expected_seq or self.closed:
+            return
+        try:
+            data = base64.b64decode(base64_data)
+        except ValueError:
+            return
+        self._expected_seq += 1
+        writer = self._writer
+        if writer is not None:
+            writer.write(data)
+            await writer.drain()
+        await self._session._send_bridge_ack(self.bridge, seq)
+
+    async def on_peer_close(self, reason: str) -> None:
+        await self._teardown(send_close=False)
+
+    async def close(self) -> None:
+        await self._teardown(send_close=True)
+
+    async def _teardown(self, send_close: bool) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        self._session._tunnels.pop(self.bridge, None)
+        if send_close:
+            try:
+                await self._session._send_bridge_close(self.bridge)
+            except Exception:
+                pass
+        if self._writer is not None:
+            self._writer.close()
+            self._writer = None
+        if self._server is not None:
+            self._server.close()
+            self._server = None
+
+    async def __aenter__(self) -> "VmTunnel":
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.close()
 
 
 async def run_ops(ops: list[dict]) -> list[dict]:
