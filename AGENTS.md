@@ -1,0 +1,103 @@
+# AGENTS.md — Enlace: contrato de trabajo (repo autoarrancable)
+
+> Repo: `marodriguezd/Enlace` — **privada** (es una llave del teléfono de
+> Miguel; pública solo si Miguel lo dice expresamente).
+> Identidad: `applicationId` y namespace = `com.marodriguezd.enlace`.
+> Licencia: GPL-3.0.
+> Plan íntegro: `PLAN.md`. Protocolo del canal: `docs/PROTOCOL.md`.
+> Si este fichero y el código discrepan, el código manda y este fichero es el bug.
+
+## 0. Cómo retomar este proyecto (arranque en frío)
+
+1. Lee este fichero y `PLAN.md`.
+2. Estado: **F1 en curso** (ver §4). El andamiaje compila con el guantelete (§3).
+3. Dispositivo objetivo: Nothing Phone 3a (A059) de Miguel, con Shizuku y su
+   fork con perro guardián (se reactiva solo en cada reinicio).
+4. La pasada agrupada de dispositivo en curso en otros proyectos NO se toca
+   desde este repo/chat salvo orden expresa de Miguel en el chat principal.
+
+## 1. Qué es Enlace
+
+App Android nativa (Kotlin + Jetpack Compose) que vive en el A059, abre un
+**canal saliente persistente** hacia la VM de Astel por Tailscale (WebSocket
+con reconexión automática) y, a partir de F2, ejecuta dentro del móvil con
+Shizuku las operaciones de las pasadas de dispositivo. Sustituye al frágil
+puente ADB inalámbrico; ADB queda como ruta de reserva.
+
+## 2. Rieles de seguridad (no negociables)
+
+- **Sin secretos en el repo.** El emparejamiento con la VM usa un token que
+  Miguel introduce una vez en la app; se guarda cifrado con Android Keystore
+  en el almacenamiento privado de la app (`TokenStore`) y **nunca** se
+  escribe en código, ficheros del repo, logs ni mensajes de commit.
+- **Lista cerrada de operaciones** (F2): fuera de la lista, nada se ejecuta.
+  Desinstalar apps ajenas a la flota o borrar datos queda excluido o exige
+  confirmación en pantalla. **Sin root. Reset de fábrica: línea roja.**
+- **Botón de parada:** detener el servicio o revocar Shizuku corta todo al
+  instante. Toda orden ejecutada queda en un **historial visible en la app**.
+- **GitHub sin tarjetas** (protocolo de la flota, 13 dic 2026): el conector
+  integrado de GitHub está retirado para TODO. Merges por git SSH; lecturas
+  de API por el helper `python3 ~/workspace/custom-connectors/custom.github-api/bin/gh_api.py`
+  (PAT en el almacén seguro, nunca en chat/ficheros/logs).
+- Ramas + PR por pieza; nada se fusiona sin la puerta verde (guantelete
+  local sobre el resultado combinado, estándar de pipeline por pasadas).
+
+## 3. Guantelete (un solo comando)
+
+```
+scripts/gauntlet.sh        # GRADLE_CMD=<ruta gradle> para sobreescribir ./gradlew
+```
+
+Ejecuta, en orden: guardarraíl de secretos (grep sobre `app/src`) →
+`testDebugUnitTest` → `lintDebug` (avisos = errores) → `assembleDebug`.
+Local y CI corren exactamente este script.
+
+**En la VM de Astel** el Gradle compartido (`~/.gradle`) se bloquea entre
+chats (lock del journal retenido por daemons ajenos): este proyecto usa su
+propio home aislado con `GRADLE_CMD=~/workspace/gradle-ns-enlace.sh`
+(`GRADLE_USER_HOME=~/.gradle-enlace`, truststore propio
+`~/.local/share/hatch-truststore-enlace.jks` con la CA vigente del proxy;
+si un build falla por PKIX tras un reemplazo de VM, reconstruir ese
+truststore desde los cacerts del JDK 21 + la CA de
+`/usr/local/share/ca-certificates/hatch-egress-ca.crt`). Verificado en el
+arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
+
+## 4. Fases
+
+- **F1 — Canal y presencia (EN CURSO, arranque 22 dic 2026):** servicio en
+  primer plano (`EnlaceService`), canal WebSocket saliente con reconexión y
+  backoff exponencial (`ChannelClient`, `BackoffPolicy`), latido de estado
+  cada 30 s (batería, red, app en primer plano, presencia de Shizuku —
+  detección de paquete, la integración Shizuku es F2), wake lock de pasada
+  activable, pantalla de estado y configuración (endpoint + token).
+  Sin endpoint configurado, el servicio corre en modo presencia local y el
+  latido se registra en el log de la app: la F1 es verificable sin servidor.
+- **F2 — Ejecutor Shizuku:** instalar/desinstalar, lanzar, permisos, shell,
+  capturas; historial visible y rieles del §2 mecanizados.
+- **F3 — Integración con el protocolo de pasadas:** la app reporta los
+  puntos de control de cada eslabón; la pasada agrupada se conduce por este
+  canal y ADB/túnel queda de reserva.
+
+## 5. Stack fijado
+
+| Capa | Valor | Dónde |
+|---|---|---|
+| AGP | 9.4.1 (Kotlin integrado; sin plugin `kotlin.android`) | `gradle/libs.versions.toml` |
+| Gradle | 9.8.0 (wrapper, SHA-256 fijado) | `gradle/wrapper/gradle-wrapper.properties` |
+| Kotlin | 2.5.0 (vía classpath del buildscript raíz, como en Aura) | `gradle/libs.versions.toml` |
+| compileSdk / targetSdk / minSdk | 37.2 / 37 / 26 | `app/build.gradle.kts` |
+| Compose | BOM 2026.12.00, Material 3 | `gradle/libs.versions.toml` |
+| Canal | OkHttp 4.12.0 (WebSocket) | `gradle/libs.versions.toml` |
+| Java | 21 | — |
+
+Subidas de versión: deliberadas y aprobadas por Miguel; última versión
+completamente estable, nunca previews.
+
+## 6. Decisiones cerradas (no reabrir)
+
+- Repo privada de momento; nombre **Enlace**; paquete
+  `com.marodriguezd.enlace`; GPL-3.0 (Miguel, 22 dic 2026).
+- La opción USB desde el portátil está **descartada** por Miguel: no
+  proponerla como ruta.
+- Referencia de categoría: la app «Buddy» (F-Droid) hace de enlace entre
+  agentes y el dispositivo ejecutándose en el propio móvil.

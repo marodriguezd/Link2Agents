@@ -1,0 +1,14 @@
+buildscript {
+    dependencies {
+        // AGP 9 has built-in Kotlin and forbids applying the
+        // org.jetbrains.kotlin.android plugin; the KGP version it runs is
+        // selected by putting the plugin on the top-level buildscript
+        // classpath instead (same wiring as Aura Transcribe).
+        classpath(libs.kotlin.gradle.plugin)
+    }
+}
+
+plugins {
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.kotlin.compose) apply false
+}
