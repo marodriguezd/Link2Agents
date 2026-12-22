@@ -59,3 +59,18 @@ Para el ejecutor de F2 (pieza 1). Comprobación del 22 dic 2026:
 - `websockets` (Python): última estable resuelta por uv al crear el
   proyecto (17.4, dic 2026), sin vulnerabilidades conocidas a la
   fecha; `uv.lock` fija el grafo completo.
+
+## Fuentes de la interfaz: Syne e Inter (OFL-1.1)
+
+Para la estandarización visual de la casa (22 dic 2026), la app
+empaqueta las dos caras de la flota en `res/font/`:
+
+- **Syne** (Bold y ExtraBold) — titulares. Diseñada por Bonjour
+  Monde / Lucas Descroix; **SIL Open Font License 1.1**. Son los
+  mismos ficheros que Project Mountain lleva en sus assets.
+- **Inter** (Regular, Medium y SemiBold) — cuerpo y etiquetas.
+  De Rasmus Andersson; **SIL Open Font License 1.1**. Mismos
+  ficheros que los assets de Mountain.
+
+Sin vulnerabilidades aplicables (son ficheros de fuentes, sin
+código) y compatibles con el GPL-3.0 del proyecto vía la OFL.
