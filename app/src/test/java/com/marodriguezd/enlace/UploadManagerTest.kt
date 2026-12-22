@@ -1,0 +1,120 @@
+package com.marodriguezd.enlace
+
+import com.marodriguezd.enlace.executor.UploadManager
+import java.io.File
+import java.security.MessageDigest
+import java.util.Base64
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class UploadManagerTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private fun manager(): UploadManager = UploadManager(
+        partialDir = File(tmp.root, "partial"),
+        inboxDir = File(tmp.root, "inbox"),
+    )
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    private fun b64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
+
+    @Test
+    fun `a complete upload lands verified in the inbox`() {
+        val uploads = manager()
+        val content = ByteArray(70_000) { (it % 251).toByte() } // 3 chunks
+        assertTrue(
+            uploads.begin("u1", "aura.apk", content.size.toLong(), sha256(content))
+                is UploadManager.BeginResult.Ok,
+        )
+        val chunk = 24 * 1024
+        var seq = 0
+        var offset = 0
+        while (offset < content.size) {
+            val part = content.copyOfRange(offset, minOf(offset + chunk, content.size))
+            assertTrue(uploads.writeChunk("u1", seq, b64(part)) is UploadManager.ChunkResult.Ok)
+            seq++
+            offset += chunk
+        }
+        val done = uploads.finish("u1")
+        assertTrue(done is UploadManager.FinishResult.Done)
+        val path = (done as UploadManager.FinishResult.Done).path
+        assertTrue(path.endsWith("inbox/aura.apk"))
+        assertTrue(File(path).readBytes().contentEquals(content))
+    }
+
+    @Test
+    fun `a wrong hash discards the file`() {
+        val uploads = manager()
+        val content = "apk falso".toByteArray()
+        uploads.begin("u2", "aura.apk", content.size.toLong(), sha256("otra cosa".toByteArray()))
+        uploads.writeChunk("u2", 0, b64(content))
+        val result = uploads.finish("u2")
+        assertTrue(result is UploadManager.FinishResult.Rejected)
+        assertFalse(File(tmp.root, "inbox/aura.apk").exists())
+        assertFalse(File(tmp.root, "partial/u2.part").exists())
+    }
+
+    @Test
+    fun `a size mismatch is rejected at finish`() {
+        val uploads = manager()
+        val content = "corto".toByteArray()
+        uploads.begin("u3", "aura.apk", 999L, sha256(content))
+        uploads.writeChunk("u3", 0, b64(content))
+        assertTrue(uploads.finish("u3") is UploadManager.FinishResult.Rejected)
+    }
+
+    @Test
+    fun `out of order chunks are rejected`() {
+        val uploads = manager()
+        val content = "datos".toByteArray()
+        uploads.begin("u4", "aura.apk", content.size.toLong(), sha256(content))
+        assertTrue(uploads.writeChunk("u4", 3, b64(content)) is UploadManager.ChunkResult.Rejected)
+        assertTrue(uploads.writeChunk("u4", 0, b64(content)) is UploadManager.ChunkResult.Ok)
+    }
+
+    @Test
+    fun `path tricks and non-apk names never start`() {
+        val uploads = manager()
+        assertTrue(
+            uploads.begin("u5", "../../etc/passwd", 10, "a".repeat(64))
+                is UploadManager.BeginResult.Rejected,
+        )
+        assertTrue(
+            uploads.begin("u5", "troyano.sh", 10, "a".repeat(64))
+                is UploadManager.BeginResult.Rejected,
+        )
+        assertTrue(
+            uploads.begin("u5", "con espacio.apk", 10, "a".repeat(64))
+                is UploadManager.BeginResult.Rejected,
+        )
+        assertTrue(
+            uploads.begin("u5", "ok.apk", UploadManager.MAX_UPLOAD_BYTES + 1, "a".repeat(64))
+                is UploadManager.BeginResult.Rejected,
+        )
+        assertTrue(
+            uploads.begin("u5", "ok.apk", 10, "no-es-un-hash")
+                is UploadManager.BeginResult.Rejected,
+        )
+    }
+
+    @Test
+    fun `chunks for unknown uploads are rejected and abort cleans partials`() {
+        val uploads = manager()
+        assertTrue(uploads.writeChunk("nadie", 0, b64("x".toByteArray())) is UploadManager.ChunkResult.Rejected)
+        val content = "parcial".toByteArray()
+        uploads.begin("u6", "aura.apk", content.size.toLong(), sha256(content))
+        uploads.writeChunk("u6", 0, b64(content))
+        uploads.abort("u6")
+        assertFalse(File(tmp.root, "partial/u6.part").exists())
+        assertEquals(emptySet<String>(), uploads.activeUploads())
+    }
+}

@@ -27,6 +27,7 @@ import com.marodriguezd.enlace.executor.Executor
 import com.marodriguezd.enlace.executor.OperationHistory
 import com.marodriguezd.enlace.executor.Order
 import com.marodriguezd.enlace.executor.ShizukuShellRunner
+import com.marodriguezd.enlace.executor.UploadManager
 import com.marodriguezd.enlace.presence.Presence
 import com.marodriguezd.enlace.presence.PresenceProbe
 import com.marodriguezd.enlace.presence.PresenceSnapshot
@@ -88,6 +89,10 @@ class EnlaceService : Service() {
         )
         val orders = Executors.newSingleThreadScheduledExecutor()
         orderExecutor = orders
+        val uploadManager = UploadManager(
+            partialDir = java.io.File(cacheDir, "uploads-partial"),
+            inboxDir = java.io.File(cacheDir, "uploads"),
+        )
 
         val activeListener = EnlaceListener(
             counterpartTokens = { counterpartStore.tokenMap() },
@@ -111,6 +116,9 @@ class EnlaceService : Service() {
                         )
                     }
                 }
+            },
+            onUpload = { session, frame ->
+                orders.execute { handleUpload(session, frame, uploadManager, history) }
             },
         )
         listener = activeListener
@@ -198,6 +206,89 @@ class EnlaceService : Service() {
             notifyText("Contraparte en silencio (>5 min)")
         } else if (!silent && wasSilent) {
             EnlaceState.appendLog("La contraparte vuelve a dar señales")
+        }
+    }
+
+    /** One upload frame (piece 2 of F2): start/chunk/finish with acks. */
+    private fun handleUpload(
+        session: EnlaceListener.Session,
+        frame: org.json.JSONObject,
+        uploads: UploadManager,
+        history: OperationHistory,
+    ) {
+        val uploadId = frame.optString("uploadId")
+        fun ack(ok: Boolean, detail: String, extra: Map<String, Any> = emptyMap()) {
+            val json = org.json.JSONObject()
+            json.put("type", "upload_ack")
+            json.put("uploadId", uploadId)
+            json.put("ok", ok)
+            json.put("detail", detail)
+            extra.forEach { (k, v) -> json.put(k, v) }
+            session.send(json.toString())
+        }
+        when (frame.optString("type")) {
+            "upload_start" -> {
+                val result = uploads.begin(
+                    uploadId = uploadId,
+                    fileName = frame.optString("fileName"),
+                    sizeBytes = frame.optLong("sizeBytes", -1),
+                    sha256 = frame.optString("sha256"),
+                )
+                when (result) {
+                    is UploadManager.BeginResult.Ok ->
+                        ack(true, "subida aceptada")
+                    is UploadManager.BeginResult.Rejected ->
+                        ack(false, result.reason)
+                }
+            }
+            "upload_chunk" -> {
+                val result = uploads.writeChunk(
+                    uploadId = uploadId,
+                    seq = frame.optInt("seq", -1),
+                    base64Data = frame.optString("data"),
+                )
+                when (result) {
+                    is UploadManager.ChunkResult.Ok ->
+                        ack(true, "chunk recibido", mapOf("nextSeq" to frame.optInt("seq") + 1))
+                    is UploadManager.ChunkResult.Rejected -> {
+                        uploads.abort(uploadId)
+                        ack(false, result.reason + " (subida abortada)")
+                    }
+                }
+            }
+            "upload_finish" -> {
+                when (val result = uploads.finish(uploadId)) {
+                    is UploadManager.FinishResult.Done -> {
+                        history.record(
+                            OperationHistory.Entry(
+                                timestampMs = System.currentTimeMillis(),
+                                counterpart = session.counterpart ?: "?",
+                                op = "upload_apk",
+                                summary = result.path.substringAfterLast('/'),
+                                ok = true,
+                                detail = "APK recibido y verificado: ${result.path}",
+                            ),
+                        )
+                        EnlaceState.history.value = history.load()
+                        EnlaceState.appendLog("APK recibido de ${session.counterpart}: ${result.path}")
+                        ack(true, "subida completa y verificada", mapOf("path" to result.path))
+                    }
+                    is UploadManager.FinishResult.Rejected -> {
+                        history.record(
+                            OperationHistory.Entry(
+                                timestampMs = System.currentTimeMillis(),
+                                counterpart = session.counterpart ?: "?",
+                                op = "upload_apk",
+                                summary = uploadId,
+                                ok = false,
+                                detail = result.reason,
+                            ),
+                        )
+                        EnlaceState.history.value = history.load()
+                        ack(false, result.reason)
+                    }
+                }
+            }
         }
     }
 

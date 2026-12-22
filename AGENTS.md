@@ -173,7 +173,11 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   tarjeta en la app) y kill switch triple (parar servicio, revocar
   contraparte, revocar Shizuku). La presencia incluye
   `shizukuGranted`. 44 tests de app en verde; la verificación en el
-  A059 queda encolada con el resto de F2.
+  A059 queda encolada con el resto de F2. **Pieza 2 hecha el 22 dic
+  2026:** subida de APKs por el propio canal en trozos base64 con
+  verificación de tamaño y SHA-256 (`UploadManager`); solo un fichero
+  verificado entra en la bandeja instalable y la subida queda en el
+  historial (protocolo en `docs/PROTOCOL.md`). 50 tests en verde.
 - **F3 — Integración con el protocolo de pasadas:** la app reporta los
   puntos de control de cada eslabón; la pasada agrupada se conduce por este
   canal y ADB/túnel queda de reserva.

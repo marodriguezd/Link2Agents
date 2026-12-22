@@ -178,6 +178,27 @@ el servicio es deliberadamente tonto (ejecuta el argv y devuelve el
 resultado en JSON) y toda la validación vive en el `Executor` de la
 app. La presencia incluye desde esta pieza `shizukuGranted`.*
 
+## Subida de APKs (pieza 2 de F2)
+
+Para que «instalar» no dependa de que el APK ya esté en el teléfono
+(la VM no acepta entrantes: el móvil no puede ir a buscarlo), el
+cliente sube el fichero **por el propio canal**, en trozos:
+
+```json
+{"type":"upload_start","uploadId":"<id>","fileName":"aura.apk","sizeBytes":1234567,"sha256":"<hex>"}
+{"type":"upload_chunk","uploadId":"<id>","seq":0,"data":"<base64, ≤32 KiB en crudo>"}
+{"type":"upload_finish","uploadId":"<id>"}
+```
+
+La app confirma el arranque y **cada chunk** (`upload_ack` con
+`nextSeq`, control de flujo simple) y, al `upload_finish`, verifica
+tamaño y SHA-256: solo entonces el fichero pasa a la bandeja de
+subidas (un directorio permitido para `install_from_path`) y el ack
+devuelve su `path`, listo para la orden de instalación. Nombre
+saneado (solo basename `.apk`), tope de 200 MB, secuencia estricta;
+un error aborta la subida y borra el parcial. La subida completada
+queda registrada en el historial visible como `upload_apk`.
+
 ## Parada
 
 Detener el servicio desde la app o desde su notificación cierra el
