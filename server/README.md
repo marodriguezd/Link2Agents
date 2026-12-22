@@ -1,4 +1,14 @@
-# Servidor de Enlace (F1)
+# Servidor de Enlace (F1) — implementación de referencia
+
+> **Estado tras la inversión del canal (22 dic 2026):** el despliegue
+> vigente pone el oyente **dentro de la app, en el propio A059**, y el
+> extremo de Astel pasa a ser un cliente Python (ver
+> `docs/PROTOCOL.md`). Este servidor queda como **implementación de
+> referencia** del protocolo — la que lo probó de punta a punta con
+> cliente falso — y como posible anfitrión el día que el Tailscale de
+> Muse acepte entrantes. No borrarlo: es la evidencia ejecutable del
+> protocolo y la base del cliente (registro de presencia y
+> `SilenceTracker` se reutilizan tal cual).
 
 El extremo del canal en el lado de Astel: un servidor WebSocket en
 Python (uv, `websockets`) que implementa `docs/PROTOCOL.md`:
@@ -83,9 +93,11 @@ debe instalar otro cliente ni debilitar el aislamiento). Hoy no existe
 ruta para que el móvil entre a la VM por la tailnet.
 
 Consecuencia: el servicio queda **instalado, supervisado y corriendo
-en local** (`ENLACE_BIND=127.0.0.1`), listo, y el despliegue en la
+en local** (`ENLACE_BIND=127.0.0.1`), listo, y su despliegue en la
 tailnet queda **aparcado** a la espera de que el Tailscale de Muse
-acepte entrantes (sin fecha). **No moverlo al portátil ni a ninguna
+acepte entrantes (sin fecha). El canal, mientras tanto, no espera:
+por la inversión decidida el mismo día (10:40) vive en el propio
+A059, con este servidor como referencia (ver la nota inicial). **No moverlo al portátil ni a ninguna
 máquina de Miguel.** Si la plataforma cambia, la activación es
 inmediata: fijar `ENLACE_BIND=100.64.0.20` (la dirección tailnet de
 la VM) en `enlace-server.env` y reinstalar con `install.sh`; el
