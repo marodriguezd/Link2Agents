@@ -21,6 +21,19 @@ wire protocol, the operation catalog and the safety rails are the
 product; the app's UI is deliberately minimal (status, start/stop,
 counterpart and permission management, history).
 
+## Continuous improvement (standing rule, owner's call 22 Dec 2026)
+
+Everything that real use shows can be improved in Enlace, is
+improved in Enlace, so the channel grows more robust from real
+use. Any gap or improvement that real work uncovers — in the
+channel itself or in how its consumers use it — is implemented
+inside the closed frame (Tailscale only, Shizuku only, minimal
+UI, the rails below) without asking the owner piece by piece.
+Only what would leave that frame goes back to the owner as a
+decision. Improvements land the way everything lands here: a
+named piece, the gauntlet green, verified against the real
+device when the piece touches the device.
+
 ## Deploying it (for an agent setting this up)
 
 The human's part is four steps: install the app, connect it to
