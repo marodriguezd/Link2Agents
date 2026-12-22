@@ -77,12 +77,15 @@ HTTP: `GET /presence` con `Authorization: Bearer <token>` y `GET
 /health` sin token, en el mismo puerto. Corre como servicio systemd
 supervisado (`server/install.sh`, `Restart=always`).
 
-⚠️ **Despliegue en la tailnet pendiente de decisión de alojamiento**
-(22 dic 2026): el cliente Tailscale de la VM de Astel es de solo salida
-y no acepta conexiones entrantes, así que la VM no puede alojar el
-servidor de momento; el servicio queda verificado en local
-(`ENLACE_BIND=127.0.0.1`). Detalle y opción recomendada (el portátil de
-Miguel como anfitrión) en `server/README.md`.
+⚠️ **Despliegue en la tailnet aparcado por plataforma** (decisión de
+Miguel, 22 dic 2026): el servidor vive en el backend propio de Astel
+(esta VM) — la opción de alojarlo en el portátil de Miguel quedó
+rechazada —, pero el cliente Tailscale de la VM es de solo salida y no
+acepta conexiones entrantes, así que hoy el móvil no puede entrar. El
+servicio queda verificado y corriendo en local
+(`ENLACE_BIND=127.0.0.1`); si la plataforma acepta entrantes, se activa
+fijando el bind a la dirección tailnet de la VM (100.64.0.20).
+Detalle en `server/README.md`.
 
 ## Órdenes (F2, aún no implementadas)
 
