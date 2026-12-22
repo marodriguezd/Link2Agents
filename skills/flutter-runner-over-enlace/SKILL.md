@@ -90,6 +90,15 @@ Status: this pattern is being implemented by its first consumer
 this skill will absorb its measured results as they land. The
 tunnel and trampoline it stands on are already proven.
 
+## This skill is the canonical source
+
+This file is the source of truth for the runner-leg material.
+The channel operator's house skill set carries a working copy
+(`enlace-device-channel`) that the fleet's chats use in their
+device passes, and project skill sets may vendor a copy too —
+**copies follow this file**: when they diverge, this one wins
+and the copies are re-synced from it.
+
 ## Discovery, briefly
 
 On-device discovery of the VM service endpoint has three routes
