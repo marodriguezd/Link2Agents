@@ -1,0 +1,298 @@
+"""Operaciones de Enlace desde Astel (F2, pieza 5): la sesión de órdenes.
+
+`DeviceSession` abre su propia conexión autenticada con la app (la
+app admite varias sesiones por contraparte) y ofrece la superficie de
+la salida de F2: órdenes de la lista cerrada, subida de APKs en
+trozos con verificación, instalación completa (subir + instalar),
+árbol de pantalla y capturas descargadas con su SHA-256 comprobado.
+
+Uso como herramienta de pasada (una sesión, una tanda de operaciones):
+
+    python -m enlace_server.device ops.json
+
+donde ops.json es una lista de operaciones, p. ej.:
+
+    [
+      {"op": "ping"},
+      {"op": "install_apk", "path": "/ruta/aura.apk"},
+      {"op": "launch_app", "package": "com.marodriguezd.aura"},
+      {"op": "screenshot", "save": "/tmp/captura.jpg"},
+      {"op": "screen_tree"}
+    ]
+
+y el resultado (una línea JSON por operación) va a stdout. La
+configuración es la misma del cliente de presencia (ClientConfig).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import logging
+import sys
+import uuid
+from pathlib import Path
+
+from websockets.asyncio.client import connect
+
+from .client import CLIENT_NAME, CLIENT_VERSION, ClientConfig, load_token
+
+log = logging.getLogger("enlace-device")
+
+CHUNK_BYTES = 24 * 1024
+ORDER_TIMEOUT_S = 180.0
+ACK_TIMEOUT_S = 30.0
+
+
+class DeviceError(Exception):
+    """La operación no pudo completarse (transporte o respuesta de la app)."""
+
+
+class DeviceSession:
+    def __init__(self, config: ClientConfig, token: str) -> None:
+        self.config = config
+        self.token = token
+        self._ws = None
+        self._reader: asyncio.Task | None = None
+        self._results: dict[str, asyncio.Future] = {}
+        self._upload_acks: dict[str, asyncio.Queue] = {}
+        self._downloads: dict[str, dict] = {}
+
+    async def __aenter__(self) -> "DeviceSession":
+        self._ws = await connect(self.config.uri, proxy=self.config.proxy)
+        await self._ws.send(
+            json.dumps(
+                {
+                    "type": "auth",
+                    "token": self.token,
+                    "client": CLIENT_NAME,
+                    "clientVersion": CLIENT_VERSION,
+                }
+            )
+        )
+        self._reader = asyncio.create_task(self._read_loop())
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        if self._reader:
+            self._reader.cancel()
+        if self._ws:
+            await self._ws.close()
+
+    # -- recepción -----------------------------------------------------
+
+    async def _read_loop(self) -> None:
+        try:
+            async for raw in self._ws:
+                await self._on_frame(raw)
+        except Exception:  # la conexión cayó: los futuros pendientes fallan
+            for future in self._results.values():
+                if not future.done():
+                    future.set_exception(DeviceError("la conexión con la app se cerró"))
+            for state in self._downloads.values():
+                state["error"] = "la conexión con la app se cerró"
+                state["done"].set()
+
+    async def _on_frame(self, raw: str | bytes) -> None:
+        try:
+            frame = json.loads(raw)
+        except (ValueError, TypeError):
+            return
+        if not isinstance(frame, dict):
+            return
+        kind = frame.get("type")
+        if kind == "presence":
+            # Cortesía del protocolo: confirmar cada presencia.
+            await self._ws.send(json.dumps({"type": "ack", "ts": frame.get("ts")}))
+        elif kind == "result":
+            future = self._results.pop(str(frame.get("id")), None)
+            if future and not future.done():
+                future.set_result(frame)
+        elif kind == "upload_ack":
+            queue = self._upload_acks.get(str(frame.get("uploadId")))
+            if queue:
+                queue.put_nowait(frame)
+        elif kind == "download_chunk":
+            state = self._downloads.get(str(frame.get("downloadId")))
+            if state is not None:
+                state["chunks"][int(frame.get("seq", 0))] = base64.b64decode(
+                    frame.get("data", "")
+                )
+        elif kind == "download_finish":
+            state = self._downloads.get(str(frame.get("downloadId")))
+            if state is not None:
+                if not frame.get("ok", False):
+                    state["error"] = str(frame.get("detail") or "descarga rechazada")
+                state["done"].set()
+
+    # -- órdenes ---------------------------------------------------------
+
+    async def order(
+        self, op: str, args: dict[str, str] | None = None, timeout: float = ORDER_TIMEOUT_S
+    ) -> dict:
+        """Envía una orden de la lista cerrada y devuelve su frame resultado."""
+        order_id = uuid.uuid4().hex
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._results[order_id] = future
+        await self._ws.send(
+            json.dumps(
+                {"type": "order", "id": order_id, "op": op, "args": args or {}}
+            )
+        )
+        try:
+            return await asyncio.wait_for(future, timeout)
+        except asyncio.TimeoutError:
+            self._results.pop(order_id, None)
+            raise DeviceError(f"sin resultado para {op} en {timeout}s") from None
+
+    async def order_checked(
+        self, op: str, args: dict[str, str] | None = None, timeout: float = ORDER_TIMEOUT_S
+    ) -> dict:
+        result = await self.order(op, args, timeout)
+        if not result.get("ok"):
+            raise DeviceError(f"{op} rechazada: {result.get('detail')}")
+        return result
+
+    # -- subida e instalación ---------------------------------------------
+
+    async def upload_apk(self, local_path: Path) -> str:
+        """Sube un APK en trozos verificados; devuelve la ruta en el teléfono."""
+        data = local_path.read_bytes()
+        upload_id = uuid.uuid4().hex
+        queue: asyncio.Queue = asyncio.Queue()
+        self._upload_acks[upload_id] = queue
+        try:
+            await self._ws.send(
+                json.dumps(
+                    {
+                        "type": "upload_start",
+                        "uploadId": upload_id,
+                        "fileName": local_path.name,
+                        "sizeBytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                    }
+                )
+            )
+            ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
+            if not ack.get("ok"):
+                raise DeviceError(f"subida rechazada: {ack.get('detail')}")
+            seq = 0
+            for start in range(0, len(data), CHUNK_BYTES):
+                chunk = data[start : start + CHUNK_BYTES]
+                await self._ws.send(
+                    json.dumps(
+                        {
+                            "type": "upload_chunk",
+                            "uploadId": upload_id,
+                            "seq": seq,
+                            "data": base64.b64encode(chunk).decode(),
+                        }
+                    )
+                )
+                ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
+                if not ack.get("ok"):
+                    raise DeviceError(f"chunk {seq} rechazado: {ack.get('detail')}")
+                seq += 1
+            await self._ws.send(
+                json.dumps({"type": "upload_finish", "uploadId": upload_id})
+            )
+            ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
+            if not ack.get("ok"):
+                raise DeviceError(f"subida no verificada: {ack.get('detail')}")
+            return str(ack.get("path") or "")
+        finally:
+            self._upload_acks.pop(upload_id, None)
+
+    async def install_apk(self, local_path: Path) -> dict:
+        """La operación completa de la salida: subir el APK e instalarlo."""
+        remote = await self.upload_apk(local_path)
+        return await self.order("install_from_path", {"path": remote})
+
+    # -- pantalla -----------------------------------------------------------
+
+    async def download(self, download_id: str, timeout: float = 60.0) -> bytes:
+        state = {"chunks": {}, "done": asyncio.Event(), "error": None}
+        self._downloads[download_id] = state
+        try:
+            await self._ws.send(
+                json.dumps({"type": "download_start", "downloadId": download_id})
+            )
+            await asyncio.wait_for(state["done"].wait(), timeout)
+            if state["error"]:
+                raise DeviceError(f"descarga {download_id}: {state['error']}")
+            return b"".join(state["chunks"][seq] for seq in sorted(state["chunks"]))
+        finally:
+            self._downloads.pop(download_id, None)
+
+    async def screenshot(self) -> bytes:
+        result = await self.order_checked("screenshot")
+        meta = json.loads(result.get("output") or "{}")
+        data = await self.download(str(meta.get("downloadId")))
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != meta.get("sha256"):
+            raise DeviceError(
+                f"la captura descargada no verifica: sha256 {digest} != {meta.get('sha256')}"
+            )
+        return data
+
+    async def screen_tree(self) -> str:
+        result = await self.order_checked("screen_tree")
+        return str(result.get("output") or "")
+
+
+async def run_ops(ops: list[dict]) -> list[dict]:
+    config = ClientConfig.from_env()
+    if not config.host:
+        raise SystemExit("falta ENLACE_DEVICE_HOST (dirección Tailscale del A059)")
+    token = load_token(config.token_file)
+    results: list[dict] = []
+    async with DeviceSession(config, token) as device:
+        for spec in ops:
+            op = str(spec.get("op"))
+            try:
+                if op == "install_apk":
+                    result = await device.install_apk(Path(str(spec["path"])))
+                    results.append({"op": op, "ok": result.get("ok"), "detail": result.get("detail")})
+                elif op == "screenshot":
+                    data = await device.screenshot()
+                    target = Path(str(spec.get("save") or "captura.jpg"))
+                    target.write_bytes(data)
+                    results.append({"op": op, "ok": True, "detail": f"guardada en {target} ({len(data)} bytes)"})
+                elif op == "screen_tree":
+                    tree = await device.screen_tree()
+                    results.append({"op": op, "ok": True, "output": tree})
+                else:
+                    args = {
+                        str(k): str(v)
+                        for k, v in spec.items()
+                        if k not in ("op", "path", "save")
+                    }
+                    result = await device.order(op, args)
+                    results.append(
+                        {
+                            "op": op,
+                            "ok": result.get("ok"),
+                            "detail": result.get("detail"),
+                            "output": result.get("output"),
+                        }
+                    )
+            except (DeviceError, KeyError) as exc:
+                results.append({"op": op, "ok": False, "detail": str(exc)})
+    return results
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s"
+    )
+    if len(sys.argv) != 2:
+        raise SystemExit("uso: python -m enlace_server.device <ops.json>")
+    ops = json.loads(Path(sys.argv[1]).read_text())
+    for result in asyncio.run(run_ops(ops)):
+        print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

@@ -23,6 +23,16 @@ enlace_server.client`. Probado contra un oyente falso equivalente
 (`tests/test_client.py`); la app se prueba en su lado con el mismo
 protocolo en loopback.
 
+Y **la sesión de operaciones** (`enlace_server/device.py`, pieza 5 de
+F2): `DeviceSession` abre su propia conexión autenticada y ofrece
+órdenes de la lista cerrada, subida de APKs verificada, instalación
+completa (`install_apk` = subir + `install_from_path`), árbol de
+pantalla y capturas descargadas con SHA-256 comprobado. Como
+herramienta de pasada: `uv run python -m enlace_server.device
+ops.json` ejecuta una tanda de operaciones desde un fichero JSON y
+devuelve una línea de resultado por operación. Probada contra una
+app falsa con el protocolo completo (`tests/test_device.py`).
+
 El resto de este documento describe el servidor de referencia. Es un
 servidor WebSocket en Python (uv, `websockets`) que implementa
 `docs/PROTOCOL.md`:
