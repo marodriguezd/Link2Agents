@@ -106,5 +106,13 @@ completamente estable, nunca previews.
   `com.marodriguezd.enlace`; GPL-3.0 (Miguel, 22 dic 2026).
 - La opción USB desde el portátil está **descartada** por Miguel: no
   proponerla como ruta.
+- **Transporte: Tailscale es el único transporte de Enlace** (decisión de
+  Miguel, 22 dic 2026 09:50, opción A): no se construye ningún punto de
+  encuentro público ni híbrido, y el diseño de F1 sigue como está. La
+  investigación de Buddy (`docs/buddy-investigacion.md`) se valora solo
+  por su mecánica on-device; sus adopciones (accesibilidad como segunda
+  vía de pantalla, helper shell arrancado por Shizuku con pantallas
+  virtuales, operaciones como herramientas con tokens por contraparte)
+  se deciden dentro de ese marco para F2/F3. No reabrir.
 - Referencia de categoría: la app «Buddy» (F-Droid) hace de enlace entre
   agentes y el dispositivo ejecutándose en el propio móvil.
