@@ -77,7 +77,8 @@ contenido que el latido del diseño original, con el tipo cambiado:
   "network": "wifi",
   "foregroundApp": "com.marodriguezd.enlace",
   "shizukuPresent": true,
-  "shizukuPackage": "moe.shizuku.privileged.api"
+  "shizukuPackage": "moe.shizuku.privileged.api",
+  "shizukuGranted": true
 }
 ```
 
@@ -169,6 +170,13 @@ F2) añadirá la subida en trozos con hash; la pantalla por
 accesibilidad (pieza 3) añadirá sus operaciones con el raíl de texto
 de Buddy (nunca contraseñas, códigos ni datos de pago). Sin root; sin
 reset de fábrica.
+
+*Pieza 1 implementada el 22 dic 2026: la ejecución va por un
+**servicio de usuario de Shizuku** (`ShellService`, AIDL
+`IShellService`) porque la API 13.1.5 no expone `newProcess` público;
+el servicio es deliberadamente tonto (ejecuta el argv y devuelve el
+resultado en JSON) y toda la validación vive en el `Executor` de la
+app. La presencia incluye desde esta pieza `shizukuGranted`.*
 
 ## Parada
 

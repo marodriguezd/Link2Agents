@@ -1,0 +1,84 @@
+package com.marodriguezd.enlace.executor
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.ServiceConnection
+import android.os.IBinder
+import com.marodriguezd.enlace.BuildConfig
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+import rikka.shizuku.Shizuku
+
+/**
+ * [ShellRunner] over Shizuku's user-service route (the 13.1.x API has
+ * no public `newProcess`): binds [ShellService], which runs with shell
+ * identity, and forwards each argv to it. The binding is lazy and
+ * persistent; if the Shizuku binder dies, the next call rebinds.
+ * Commands run on the caller's thread (the service's order thread).
+ */
+class ShizukuShellRunner(private val context: Context) : ShellRunner {
+
+    @Volatile private var service: IShellService? = null
+    @Volatile private var connectedLatch = CountDownLatch(1)
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            service = IShellService.Stub.asInterface(binder)
+            connectedLatch.countDown()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            service = null
+            connectedLatch = CountDownLatch(1)
+        }
+    }
+
+    init {
+        runCatching {
+            Shizuku.addBinderDeadListener {
+                service = null
+                connectedLatch = CountDownLatch(1)
+            }
+        }
+    }
+
+    override fun run(argv: List<String>, timeoutMs: Long): ShellResult {
+        val svc = ensureBound()
+            ?: return ShellResult(-1, "", "no se pudo enlazar el servicio shell de Shizuku")
+        return runCatching {
+            val json = JSONObject(svc.exec(argv.toTypedArray(), timeoutMs.toInt()))
+            ShellResult(
+                exitCode = json.getInt("exit"),
+                stdout = json.optString("out"),
+                stderr = json.optString("err"),
+                timedOut = json.optBoolean("timeout"),
+            )
+        }.getOrElse {
+            ShellResult(-1, "", "servicio shell caído: ${it.message}")
+        }
+    }
+
+    private fun ensureBound(): IShellService? {
+        service?.let { return it }
+        synchronized(this) {
+            service?.let { return it }
+            val args = Shizuku.UserServiceArgs(
+                ComponentName(context.packageName, ShellService::class.java.name),
+            )
+                .daemon(false)
+                .processNameSuffix("shell")
+                .debuggable(BuildConfig.DEBUG)
+                .version(SERVICE_VERSION)
+            runCatching { Shizuku.bindUserService(args, connection) }
+                .onFailure { return null }
+        }
+        connectedLatch.await(BIND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        return service
+    }
+
+    private companion object {
+        const val SERVICE_VERSION = 1
+        const val BIND_TIMEOUT_MS = 10_000L
+    }
+}

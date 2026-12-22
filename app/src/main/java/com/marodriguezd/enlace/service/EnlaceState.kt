@@ -23,6 +23,11 @@ object EnlaceState {
     val state = MutableStateFlow(ServiceState())
     val log = MutableStateFlow<List<String>>(emptyList())
 
+    /** The visible operation history (F2), newest last; mirrored from disk. */
+    val history = MutableStateFlow<List<com.marodriguezd.enlace.executor.OperationHistory.Entry>>(
+        emptyList(),
+    )
+
     fun appendLog(line: String) {
         val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT)
             .format(java.util.Date())
