@@ -224,4 +224,54 @@ class BridgeManagerTest {
                 .resolve("com.marodriguezd.mountain") is VmServiceResolver.Result.Rejected,
         )
     }
+
+    @Test
+    fun `resolver falls back to the process logcat announcement when ss cannot attribute`() {
+        // Realidad del A059: bajo la identidad shell, ss devuelve los
+        // oyentes de otras apps SIN proceso (no puede leer sus
+        // /proc/<pid>/fd). El servicio VM se anuncia en su logcat.
+        val ss = """
+            tcp 0 0 127.0.0.1:4321 0.0.0.0:* LISTEN 0 12346
+            tcp 0 0 0.0.0.0:8787 0.0.0.0:* LISTEN 0 12347
+        """.trimIndent()
+        val logcat = """
+            12-22 17:00:00.000   777   777 I flutter : The Dart VM service is listening on http://127.0.0.1:4321/aBcDeFg=/
+        """.trimIndent()
+        val runner = object : ShellRunner {
+            override fun run(argv: List<String>, timeoutMs: Long): ShellResult = when {
+                argv.first() == "pidof" -> ShellResult(0, "777", "")
+                argv.first() == "ss" -> ShellResult(0, ss, "")
+                argv.first() == "logcat" -> ShellResult(0, logcat, "")
+                else -> ShellResult(1, "", "")
+            }
+        }
+        val found = ShellVmServiceResolver(runner) { it == 4321 }
+            .resolve("com.marodriguezd.pruebavm")
+        assertEquals(VmServiceResolver.Result.Found(4321), found)
+
+        // Anunciado pero la sonda no lo reconoce: rechazo con el dato.
+        val unprobed = ShellVmServiceResolver(runner) { false }
+            .resolve("com.marodriguezd.pruebavm")
+        assertTrue(unprobed is VmServiceResolver.Result.Rejected)
+        assertTrue(
+            (unprobed as VmServiceResolver.Result.Rejected).reason.contains("anuncia"),
+        )
+
+        // Sin anuncio tampoco: el detalle cuenta lo que ss mostró.
+        val silentRunner = object : ShellRunner {
+            override fun run(argv: List<String>, timeoutMs: Long): ShellResult = when {
+                argv.first() == "pidof" -> ShellResult(0, "777", "")
+                argv.first() == "ss" -> ShellResult(0, ss, "")
+                argv.first() == "logcat" -> ShellResult(0, "", "")
+                else -> ShellResult(1, "", "")
+            }
+        }
+        val rejected = ShellVmServiceResolver(silentRunner) { true }
+            .resolve("com.marodriguezd.pruebavm")
+        assertTrue(rejected is VmServiceResolver.Result.Rejected)
+        assertTrue(
+            (rejected as VmServiceResolver.Result.Rejected).reason
+                .contains("ss: 2 LISTEN, 1 en loopback, 0 con pid"),
+        )
+    }
 }

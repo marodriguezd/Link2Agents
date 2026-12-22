@@ -332,7 +332,13 @@ del proceso de test — que antes tendía `adb forward`. Raíles:
 - La app **descubre** el puerto en el dispositivo: procesos del
   paquete (`pidof`), sus oyentes loopback (`ss -ltnp`), y
   **verifica** cada candidato hablando con él — debe responder
-  como servicio VM de Dart — antes de conectar el socket.
+  como servicio VM de Dart — antes de conectar el socket. Si `ss`
+  no puede atribuir los oyentes (bajo la identidad shell no se
+  pueden leer los `/proc/<pid>/fd` de otras apps y sus sockets
+  vuelven sin dueño), el respaldo es el **anuncio del propio
+  proceso**: el servicio VM publica su URI en el logcat al
+  arrancar y `logcat --pid` ata ese anuncio al proceso exacto;
+  el puerto anunciado pasa por la misma sonda antes de aceptarse.
 - Sin destino a petición, sin otros hosts, sin túnel TCP
   genérico: si el uso no está en el catálogo de puentes, no se
   abre nada.
