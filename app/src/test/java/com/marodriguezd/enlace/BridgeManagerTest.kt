@@ -274,4 +274,23 @@ class BridgeManagerTest {
                 .contains("ss: 2 LISTEN, 1 en loopback, 0 con pid"),
         )
     }
+
+    @Test
+    fun `resolver also reads the ipv6 loopback form`() {
+        // El servicio VM puede atarse a ::1: ambas formas de loopback
+        // cuentan, en ss y en el anuncio de logcat.
+        val ss6 = """
+            tcp 0 0 [::1]:4321 [::]:* LISTEN 0 12346 777/app users:(("app",pid=777,fd=3))
+        """.trimIndent()
+        assertEquals(
+            listOf(4321),
+            ShellVmServiceResolver.parseLoopbackListeners(ss6, setOf(777)),
+        )
+        assertEquals(
+            4321,
+            ShellVmServiceResolver.parseAnnouncedPort(
+                "I flutter : The Dart VM service is listening on http://[::1]:4321/t0k3n=/",
+            ),
+        )
+    }
 }

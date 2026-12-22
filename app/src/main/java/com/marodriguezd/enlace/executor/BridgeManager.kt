@@ -388,9 +388,15 @@ class ShellVmServiceResolver(
         // ARRANCAR, y `logcat --pid` ata el anuncio a ESTE proceso:
         // atribución exacta por el otro extremo. La sonda sigue
         // verificando que el puerto habla como servicio VM.
+        var logLines = 0
         val announced = pids.firstNotNullOfOrNull { pid ->
             val log = runner.run(Commands.vmServiceLog(pid))
-            if (log.ok) parseAnnouncedPort(log.stdout) else null
+            if (log.ok) {
+                logLines += if (log.stdout.isBlank()) 0 else log.stdout.lines().size
+                parseAnnouncedPort(log.stdout)
+            } else {
+                null
+            }
         }
         if (announced != null) {
             return if (probe(announced)) {
@@ -413,15 +419,25 @@ class ShellVmServiceResolver(
         } else {
             " · ss falló (código ${ssResult.exitCode})"
         }
+        val sample = if (ssResult.ok) {
+            ssResult.stdout.lines()
+                .firstOrNull { it.contains("LISTEN") && LOCAL_REGEX.containsMatchIn(it) }
+                ?.trim()?.take(110)
+                ?.let { " · ej.: $it" } ?: ""
+        } else {
+            ""
+        }
         return VmServiceResolver.Result.Rejected(
-            "el proceso de $packageName no escucha en loopback (servicio VM no activo)$ssNote",
+            "el proceso de $packageName no escucha en loopback (servicio VM no activo)" +
+                "$ssNote · logcat del proceso: $logLines líneas, sin anuncio$sample",
         )
     }
 
     companion object {
-        private val LOCAL_REGEX = Regex("""127\.0\.0\.1:(\d+)""")
+        private val LOCAL_REGEX = Regex("""(?:127\.0\.0\.1|\[::1\]):(\d+)""")
         private val PID_REGEX = Regex("""pid=(\d+)""")
-        private val ANNOUNCE_REGEX = Regex("""listening on http://127\.0\.0\.1:(\d+)""")
+        private val ANNOUNCE_REGEX =
+            Regex("""listening on http://(?:127\.0\.0\.1|\[::1\]):(\d+)""")
 
         /** Loopback listener ports owned by [pids], from `ss -ltnp` output. */
         fun parseLoopbackListeners(ssOutput: String, pids: Set<Int>): List<Int> =
