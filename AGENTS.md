@@ -72,6 +72,13 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   activable, pantalla de estado y configuración (endpoint + token).
   Sin endpoint configurado, el servicio corre en modo presencia local y el
   latido se registra en el log de la app: la F1 es verificable sin servidor.
+  **Stay alive bidireccional** (idea de Miguel, 22 dic 2026 00:46,
+  requisito de F1): el servidor debe responder a los latidos (`ack`); si
+  el canal está conectado y la VM calla más de ~5 min, `LivenessWatchdog`
+  la presume parada — la app lo señala en el dispositivo (registro,
+  notificación, pantalla) y fuerza reconexión. La mitad simétrica (la VM
+  presume caída la app si no late en 5 min) se implementa con el servidor.
+  Detalle en `docs/PROTOCOL.md` y en el añadido final de `PLAN.md`.
 - **F2 — Ejecutor Shizuku:** instalar/desinstalar, lanzar, permisos, shell,
   capturas; historial visible y rieles del §2 mecanizados.
 - **F3 — Integración con el protocolo de pasadas:** la app reporta los

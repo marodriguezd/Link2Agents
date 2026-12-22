@@ -18,6 +18,7 @@ import com.marodriguezd.enlace.MainActivity
 import com.marodriguezd.enlace.R
 import com.marodriguezd.enlace.channel.ChannelClient
 import com.marodriguezd.enlace.channel.ChannelState
+import com.marodriguezd.enlace.channel.LivenessWatchdog
 import com.marodriguezd.enlace.config.EnlaceConfig
 import com.marodriguezd.enlace.config.TokenStore
 import com.marodriguezd.enlace.presence.Heartbeat
@@ -89,13 +90,37 @@ class EnlaceService : Service() {
                         timestampEpochMs = System.currentTimeMillis(),
                     )
                     val sent = client.send(json)
+                    val now = System.currentTimeMillis()
+                    val wasSilent = EnlaceState.state.value.serverSilent
+                    val silent = client.isConnected && LivenessWatchdog.isPeerSilent(
+                        lastInboundEpochMs = client.lastInboundEpochMs,
+                        connectedSinceEpochMs = client.connectedSinceEpochMs,
+                        nowEpochMs = now,
+                    )
                     EnlaceState.state.value = EnlaceState.state.value.copy(
-                        lastHeartbeatEpochMs = System.currentTimeMillis(),
+                        lastHeartbeatEpochMs = now,
                         lastSnapshot = snapshot,
+                        lastInboundEpochMs = client.lastInboundEpochMs,
+                        serverSilent = silent,
                     )
                     EnlaceState.appendLog(
                         if (sent) "Latido enviado" else "Latido registrado en local (sin canal)",
                     )
+                    // Bidirectional stay-alive: a VM silent beyond the
+                    // threshold is presumed stopped — flag it on the device
+                    // and force a fresh connection.
+                    if (silent) {
+                        if (!wasSilent) {
+                            EnlaceState.appendLog(
+                                "Sin respuesta del servidor desde hace más de 5 min: " +
+                                    "se presume parado; forzando reconexión",
+                            )
+                            notifyText("Servidor en silencio (>5 min): reconectando")
+                        }
+                        client.forceReconnect()
+                    } else if (wasSilent) {
+                        EnlaceState.appendLog("El servidor vuelve a responder")
+                    }
                 }.onFailure { EnlaceState.appendLog("Latido falló: ${it.message}") }
             },
             0,

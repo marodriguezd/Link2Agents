@@ -42,6 +42,21 @@ class ChannelClient(
     private var endpoint: String = ""
     private var tokenProvider: () -> String? = { null }
 
+    /** Last inbound message from the VM (any frame counts as proof of life). */
+    @Volatile var lastInboundEpochMs: Long = 0L
+        private set
+
+    /** When the current connection opened; 0 while disconnected. */
+    @Volatile var connectedSinceEpochMs: Long = 0L
+        private set
+
+    val isConnected: Boolean get() = socket != null && connectedSinceEpochMs > 0L
+
+    /** Drop the current connection; the reconnect path takes it from there. */
+    fun forceReconnect() {
+        socket?.close(1001, "watchdog: peer silent")
+    }
+
     fun start(endpoint: String, tokenProvider: () -> String?) {
         this.endpoint = endpoint
         this.tokenProvider = tokenProvider
@@ -58,6 +73,7 @@ class ChannelClient(
         running = false
         socket?.close(1000, "stop")
         socket = null
+        connectedSinceEpochMs = 0L
         onState(ChannelState.DISCONNECTED, "Canal detenido")
     }
 
@@ -90,6 +106,8 @@ class ChannelClient(
     private inner class Listener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             attempt = 0
+            connectedSinceEpochMs = System.currentTimeMillis()
+            lastInboundEpochMs = 0L
             onState(ChannelState.CONNECTED, "Canal conectado")
             val token = tokenProvider()
             if (token.isNullOrBlank()) {
@@ -100,16 +118,19 @@ class ChannelClient(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            lastInboundEpochMs = System.currentTimeMillis()
             onMessage(text)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             socket = null
+            connectedSinceEpochMs = 0L
             scheduleReconnect("Fallo de conexión: ${t.message ?: t.javaClass.simpleName}")
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             socket = null
+            connectedSinceEpochMs = 0L
             if (code != 1000) {
                 scheduleReconnect("Canal cerrado ($code $reason)")
             } else if (running) {

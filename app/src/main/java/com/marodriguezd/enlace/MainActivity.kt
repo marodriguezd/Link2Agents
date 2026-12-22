@@ -121,6 +121,22 @@ private fun MainScreen() {
                             "—"
                         },
                 )
+                val lastIn = serviceState.lastInboundEpochMs
+                Text(
+                    "Última respuesta del servidor: " +
+                        if (lastIn > 0) {
+                            SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date(lastIn))
+                        } else {
+                            "ninguna en esta conexión"
+                        },
+                )
+                if (serviceState.serverSilent) {
+                    Text(
+                        "⚠ Servidor en silencio desde hace más de 5 min: " +
+                            "se presume parado y se está reconectando.",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Text(
                     "Batería ${snapshot.batteryPct}%${if (snapshot.charging) " (cargando)" else ""} · " +
                         "Red ${snapshot.network} · " +

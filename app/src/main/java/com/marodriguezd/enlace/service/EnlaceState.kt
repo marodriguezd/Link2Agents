@@ -11,6 +11,10 @@ data class ServiceState(
     val channelDetail: String = "",
     val lastHeartbeatEpochMs: Long = 0L,
     val lastSnapshot: PresenceSnapshot? = null,
+    /** Last frame received from the VM; 0 if none on the current connection. */
+    val lastInboundEpochMs: Long = 0L,
+    /** True when the VM has been silent beyond the stay-alive threshold. */
+    val serverSilent: Boolean = false,
 )
 
 object EnlaceState {
