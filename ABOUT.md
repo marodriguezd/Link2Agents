@@ -31,6 +31,19 @@ channel is yours.
   reconnects by itself, and a command resent after a cut is
   deduplicated instead of running twice.
 
+## The end goal
+
+**An external agent should need nothing beyond Enlace to work
+on the phone.** That is the product's north star, and it is a
+working criterion, not a slogan: everything an agent needs for
+device work must be something Enlace can do, and that decides
+what enters the operation catalog and which improvements count
+as the right direction. Where the channel cannot yet do
+something at a viable cost, a workaround may bridge the gap —
+the ADB pipe for very large APK transfers is today's — but a
+bridge is a loan, not a destination: it is retired the day the
+channel covers the same ground at a viable speed.
+
 ## The model
 
 - **Transport: Tailscale, only.** The listener binds to the

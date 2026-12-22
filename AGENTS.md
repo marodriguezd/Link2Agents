@@ -42,6 +42,16 @@ standing example is upload throughput: measured at ~56 KB/s on
 22 Dec 2026 (ack-per-chunk), with larger chunks or windowed
 acks as the named candidates to beat that number.
 
+The direction all of it serves is the product's north star
+(owner's words, 22 Dec 2026): **an external agent should need
+nothing beyond Enlace to work on the phone**. That criterion
+decides what enters the catalog and which improvements count
+as the right direction. Workarounds that bridge a gap the
+channel cannot yet cover — the ADB dumb pipe for very large
+APK transfers is the standing one — are loans, not
+destinations: each is retired the day the channel covers the
+same ground at a viable speed.
+
 ## Deploying it (for an agent setting this up)
 
 The human's part is four steps: install the app, connect it to
