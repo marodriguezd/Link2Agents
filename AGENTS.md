@@ -97,6 +97,14 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   intención en cada arranque/parada explícitos), y la pantalla de
   emparejamiento pide la **exención de optimización de batería**
   (`BatteryExemption`) para que el sistema no mate el servicio.
+  **Servidor WebSocket (lado VM) construido el 22 dic 2026** en
+  `server/` (Python/uv; puerto 8787, ruta `/enlace`, ack por latido,
+  stay alive simétrico, presencia consultable; servicio systemd
+  supervisado, ver `server/README.md`). **Despliegue en la tailnet
+  pendiente de la decisión de alojamiento de Miguel**: el cliente
+  Tailscale de esta VM es de solo salida y no acepta entrantes, así que
+  la VM no puede alojarlo de momento (opción recomendada: el portátil
+  de Miguel como anfitrión). Mientras tanto corre verificado en local.
 - **F2 — Ejecutor Shizuku:** instalar/desinstalar, lanzar, permisos, shell,
   capturas; historial visible y rieles del §2 mecanizados.
 - **F3 — Integración con el protocolo de pasadas:** la app reporta los

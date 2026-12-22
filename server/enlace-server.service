@@ -1,0 +1,15 @@
+[Unit]
+Description=Enlace WebSocket server (F1) — extremo del canal en el lado de Astel
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/Enlace/server
+EnvironmentFile=-/home/hatch/.local/share/enlace-server/enlace-server.env
+ExecStart=/home/hatch/workspace/Enlace/server/.venv/bin/python -m enlace_server
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

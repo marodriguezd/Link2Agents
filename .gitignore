@@ -11,3 +11,7 @@ local.properties
 *.keystore
 *.jks
 keystore.properties
+
+# Servidor (Python/uv)
+server/.venv/
+__pycache__/
