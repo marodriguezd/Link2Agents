@@ -59,7 +59,7 @@ class EnlaceService : Service() {
         }
         if (listener != null) return START_STICKY
 
-        startForegroundCompat(buildNotification("Enlace activo"))
+        startForegroundCompat(buildNotification("Link2Agents activo"))
         EnlaceState.state.value = EnlaceState.state.value.copy(running = true)
         EnlaceState.appendLog("Servicio iniciado")
 
@@ -636,7 +636,7 @@ class EnlaceService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_enlace)
-            .setContentTitle("Enlace")
+            .setContentTitle("Link2Agents")
             .setContentText(text)
             .setContentIntent(openApp)
             .setOngoing(true)

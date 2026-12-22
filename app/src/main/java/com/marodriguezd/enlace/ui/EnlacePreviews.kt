@@ -37,9 +37,9 @@ private fun SampleScreen(dark: Boolean) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Enlace", style = MaterialTheme.typography.headlineMedium)
+            Text("Link2Agents", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "El endpoint del canal vive en este teléfono: Enlace escucha " +
+                "El endpoint del canal vive en este teléfono: Link2Agents escucha " +
                     "solo en su dirección Tailscale y El agente se conecta desde su VM.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
