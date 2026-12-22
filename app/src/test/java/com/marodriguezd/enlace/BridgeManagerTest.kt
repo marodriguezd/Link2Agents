@@ -292,6 +292,39 @@ class BridgeManagerTest {
     }
 
     @Test
+    fun `resolver sweeps unattributed listeners demanding vm identity`() {
+        // La app lleva un rato lanzada: el anuncio ya rotó fuera del
+        // logcat y ss no atribuye su oyente. Queda el barrido con
+        // identidad: el endpoint debe nombrarse servicio VM.
+        val ss = """
+            tcp 0 0 127.0.0.1:8181 0.0.0.0:* LISTEN 0 12346
+            tcp 0 0 0.0.0.0:8787 0.0.0.0:* LISTEN 0 12347
+        """.trimIndent()
+        val runner = object : ShellRunner {
+            override fun run(argv: List<String>, timeoutMs: Long): ShellResult = when {
+                argv.first() == "pidof" -> ShellResult(0, "777", "")
+                argv.first() == "ss" -> ShellResult(0, ss, "")
+                argv.first() == "logcat" -> ShellResult(0, "líneas sin anuncio", "")
+                else -> ShellResult(1, "", "")
+            }
+        }
+        val found = ShellVmServiceResolver(
+            runner,
+            identityProbe = { host, port -> host == "127.0.0.1" && port == 8181 },
+        ) { _, _ -> false }
+            .resolve("com.marodriguezd.pruebavm")
+        assertEquals(VmServiceResolver.Result.Found("127.0.0.1", 8181), found)
+
+        val rejected = ShellVmServiceResolver(runner) { _, _ -> false }
+            .resolve("com.marodriguezd.pruebavm")
+        assertTrue(rejected is VmServiceResolver.Result.Rejected)
+        assertTrue(
+            (rejected as VmServiceResolver.Result.Rejected).reason
+                .contains("sondeo sin atribuir: 127.0.0.1:8181 sin identidad VM"),
+        )
+    }
+
+    @Test
     fun `resolver also reads the ipv6 loopback form`() {
         // El servicio VM puede atarse a ::1: ambas formas de loopback
         // cuentan, en ss y en el anuncio de logcat.
