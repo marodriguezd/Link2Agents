@@ -298,3 +298,10 @@ PROVENANCE.md.
   reabrir la dirección del canal sin orden suya.
 - Referencia de categoría: la app «Buddy» (F-Droid) hace de enlace entre
   agentes y el dispositivo ejecutándose en el propio móvil.
+- **Enlace es el canal estándar para trabajar con el móvil en toda
+  la flota** (Miguel, 22 dic 2026 13:37): verificada la capa de
+  operaciones entera en el A059 (balance
+  `docs/verificacion-f2-2026-12-22.md`), toda pasada de dispositivo
+  de cualquier aplicación va por Enlace; el puente ADB queda como
+  reserva (su propio arranque, diagnósticos de bajo nivel y lo que
+  el catálogo cerrado no cubra), no como ruta por defecto.
