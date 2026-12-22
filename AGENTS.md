@@ -24,6 +24,17 @@ con reconexión automática) y, a partir de F2, ejecuta dentro del móvil con
 Shizuku las operaciones de las pasadas de dispositivo. Sustituye al frágil
 puente ADB inalámbrico; ADB queda como ruta de reserva.
 
+**Principio rector (Miguel, 22 dic 2026 09:51): «emular al máximo y todo
+lo posible, pero con lo que sí o sí necesitamos para conectar Muse con
+el móvil».** Emulación máxima de la mecánica on-device de Buddy
+(`docs/buddy-investigacion.md`) en todo lo que sea capacidad sobre el
+dispositivo; como tejido conectivo, solo lo nuestro ya decidido: canal
+Tailscale + privilegio Shizuku. Lo que en Buddy dependa de su nube, de
+meter el agente dentro del móvil o de envoltorios para otros agentes, no
+se emula. Criterio para planificar F2/F3: ante la duda entre «como lo
+hace Buddy» e «invención propia», gana Buddy, salvo que choque con
+Tailscale/Shizuku o con los rieles del §2.
+
 ## 2. Rieles de seguridad (no negociables)
 
 - **Sin secretos en el repo.** El emparejamiento con la VM usa un token que
