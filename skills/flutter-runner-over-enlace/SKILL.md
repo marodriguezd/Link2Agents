@@ -45,6 +45,19 @@ but it decides where bulk bytes may travel:
   uploads there are idempotent (a lost chunk ack is resent, the
   phone re-acks without rewriting, the final SHA-256 rules).
 
+**Open improvement — a cheaper wireless-debugging port rescue**
+(registered 22 Dec 2026). Using the exception means finding the
+phone's wireless-debugging port, which rotates. Today that is
+rescued by driving Settings with accessibility — search
+«depuración inalámbrica», enter, read the IP and port — which
+works but costs more gestures than it should. Wanted: the
+shortest verified route to that screen (a direct settings
+intent, a search shortcut, the quick-settings tile), or no
+screen at all (reading adbd's listener from the shell side
+through Enlace itself). Until one verifies, the navigation
+route stands; the operator's house copy of this skill carries
+the candidate list in full.
+
 ## Pattern 1: the debug trampoline (proven)
 
 A Flutter app launched bare — launcher icon or a plain
