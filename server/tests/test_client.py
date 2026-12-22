@@ -164,3 +164,13 @@ def test_client_against_fake_app(client_config):
 
 def test_client_with_bad_token_is_rejected_and_retries(client_config):
     asyncio.run(_bad_token_scenario(client_config))
+
+
+def test_derive_tailnet_proxy_swaps_port_to_3130(monkeypatch):
+    from enlace_server.client import derive_tailnet_proxy
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://user:pass@hatch-egress-proxy:3128")
+    assert derive_tailnet_proxy() == "http://user:pass@hatch-egress-proxy:3130"
+    monkeypatch.delenv("HTTPS_PROXY")
+    monkeypatch.delenv("https_proxy", raising=False)
+    assert derive_tailnet_proxy() is None
