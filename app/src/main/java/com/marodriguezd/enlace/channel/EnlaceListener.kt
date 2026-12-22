@@ -25,6 +25,7 @@ class EnlaceListener(
     private val onEvent: (String) -> Unit,
     private val onPresenceRequest: (Session) -> Unit,
     private val onOrder: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
+    private val onUpload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
 ) {
 
     class Session internal constructor(val conn: MiniWsServer.Connection) {
@@ -130,6 +131,9 @@ class EnlaceListener(
                 // F2: orders go to the executor, which enforces the
                 // closed list and records every attempt in the history.
                 "order" -> frame?.let { onOrder(session, it) }
+                // F2 piece 2: APK uploads in chunks (UploadManager).
+                "upload_start", "upload_chunk", "upload_finish" ->
+                    frame?.let { onUpload(session, it) }
                 else -> onEvent(
                     "Mensaje de ${session.counterpart}: ${text.take(120)}",
                 )
