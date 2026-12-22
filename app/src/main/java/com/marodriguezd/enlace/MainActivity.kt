@@ -56,6 +56,14 @@ class MainActivity : ComponentActivity() {
     /** Refreshed on every resume: the exemption is granted in system settings. */
     private var batteryExempt by mutableStateOf(false)
 
+    /** Refreshed on resume and when Shizuku answers a permission request. */
+    private var shizukuReady by mutableStateOf(false)
+
+    private val shizukuPermissionListener =
+        rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ ->
+            shizukuReady = com.marodriguezd.enlace.config.ShizukuGate.isReady()
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -64,9 +72,12 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        runCatching {
+            rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+        }
         setContent {
             EnlaceTheme {
-                MainScreen(batteryExempt = batteryExempt)
+                MainScreen(batteryExempt = batteryExempt, shizukuReady = shizukuReady)
             }
         }
     }
@@ -74,6 +85,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         batteryExempt = BatteryExemption.isExempt(this)
+        shizukuReady = com.marodriguezd.enlace.config.ShizukuGate.isReady()
+    }
+
+    override fun onDestroy() {
+        runCatching {
+            rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        }
+        super.onDestroy()
     }
 }
 
@@ -85,13 +104,23 @@ private fun formatTime(epochMs: Long): String =
     }
 
 @Composable
-private fun MainScreen(batteryExempt: Boolean) {
+private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val config = remember { EnlaceConfig(context) }
     val counterpartStore = remember { CounterpartStore(context) }
     val serviceState by EnlaceState.state.collectAsState()
     val log by EnlaceState.log.collectAsState()
+    val history by EnlaceState.history.collectAsState()
+    remember {
+        // Show the persisted history even before the service starts.
+        if (EnlaceState.history.value.isEmpty()) {
+            EnlaceState.history.value = com.marodriguezd.enlace.executor.OperationHistory(
+                java.io.File(context.filesDir, com.marodriguezd.enlace.executor.OperationHistory.FILE_NAME),
+            ).load()
+        }
+        true
+    }
 
     var keepAwake by remember { mutableStateOf(config.keepAwake) }
     var snapshot by remember { mutableStateOf(PresenceProbe(context).snapshot()) }
@@ -148,6 +177,21 @@ private fun MainScreen(batteryExempt: Boolean) {
                         "Red ${snapshot.network} · " +
                         "Shizuku ${if (snapshot.shizukuPresent) "presente (${snapshot.shizukuPackage})" else "no detectado"}",
                 )
+                if (shizukuReady) {
+                    Text("Shizuku: concedido (el ejecutor puede operar)")
+                } else {
+                    Text(
+                        "Shizuku: sin conceder — el ejecutor rechazará las órdenes.",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            com.marodriguezd.enlace.config.ShizukuGate.requestPermission()
+                        },
+                    ) {
+                        Text("Conceder Shizuku a Enlace")
+                    }
+                }
                 Text("App en primer plano: ${snapshot.foregroundApp ?: "sin permiso de acceso de uso"}")
                 OutlinedButton(onClick = { snapshot = PresenceProbe(context).snapshot() }) {
                     Text("Actualizar presencia")
@@ -288,6 +332,27 @@ private fun MainScreen(batteryExempt: Boolean) {
                 enabled = serviceState.running,
                 modifier = Modifier.weight(1f),
             ) { Text("Detener (parada total)") }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text("Historial de operaciones", style = MaterialTheme.typography.titleMedium)
+                if (history.isEmpty()) {
+                    Text("Sin operaciones todavía: aquí quedará todo lo que Astel haga en el móvil.")
+                } else {
+                    history.asReversed().take(30).forEach { entry ->
+                        Text(
+                            "${formatTime(entry.timestampMs)} · ${entry.counterpart} · " +
+                                "${entry.op} ${entry.summary} → " +
+                                (if (entry.ok) "OK" else "RECHAZADA") + " · ${entry.detail}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {

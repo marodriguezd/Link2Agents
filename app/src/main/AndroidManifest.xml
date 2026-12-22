@@ -46,6 +46,16 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Shizuku (F2): the provider the Shizuku server talks to, as
+             prescribed by the Shizuku API docs. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <!-- System broadcasts only; non-exported like WorkManager's
              reschedule receiver. Restart follows RestartPolicy. -->
         <receiver

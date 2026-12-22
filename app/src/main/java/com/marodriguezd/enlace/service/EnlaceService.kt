@@ -22,6 +22,11 @@ import com.marodriguezd.enlace.channel.LivenessWatchdog
 import com.marodriguezd.enlace.channel.TailnetAddress
 import com.marodriguezd.enlace.config.CounterpartStore
 import com.marodriguezd.enlace.config.EnlaceConfig
+import com.marodriguezd.enlace.config.ShizukuGate
+import com.marodriguezd.enlace.executor.Executor
+import com.marodriguezd.enlace.executor.OperationHistory
+import com.marodriguezd.enlace.executor.Order
+import com.marodriguezd.enlace.executor.ShizukuShellRunner
 import com.marodriguezd.enlace.presence.Presence
 import com.marodriguezd.enlace.presence.PresenceProbe
 import com.marodriguezd.enlace.presence.PresenceSnapshot
@@ -40,6 +45,7 @@ class EnlaceService : Service() {
 
     private var listener: EnlaceListener? = null
     private var tickExecutor: ScheduledExecutorService? = null
+    private var orderExecutor: ScheduledExecutorService? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -62,6 +68,27 @@ class EnlaceService : Service() {
 
         if (config.keepAwake) acquireWakeLock()
 
+        // F2 executor: closed operation list over Shizuku, with the
+        // persistent visible history. Orders run on their own thread so
+        // a slow command never blocks the channel.
+        val history = OperationHistory(
+            java.io.File(filesDir, OperationHistory.FILE_NAME),
+        )
+        EnlaceState.history.value = history.load()
+        val executor = Executor(
+            runner = ShizukuShellRunner(this),
+            history = history,
+            shizukuReady = { ShizukuGate.isReady() },
+            launchComponentResolver = { pkg ->
+                packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToString()
+            },
+            installAllowedDirs = {
+                listOfNotNull(cacheDir?.absolutePath, "/data/local/tmp/enlace")
+            },
+        )
+        val orders = Executors.newSingleThreadScheduledExecutor()
+        orderExecutor = orders
+
         val activeListener = EnlaceListener(
             counterpartTokens = { counterpartStore.tokenMap() },
             onEvent = { line -> EnlaceState.appendLog(line) },
@@ -69,12 +96,28 @@ class EnlaceService : Service() {
                 session.send(presenceJson(probe.snapshot()))
                 EnlaceState.appendLog("Presencia enviada a petición de ${session.counterpart}")
             },
+            onOrder = { session, frame ->
+                val order = Order.parse(frame)
+                if (order == null) {
+                    EnlaceState.appendLog("Orden mal formada de ${session.counterpart}: ignorada")
+                } else {
+                    orders.execute {
+                        val result = executor.execute(order, session.counterpart ?: "?")
+                        session.send(result.toJson())
+                        EnlaceState.history.value = history.load()
+                        EnlaceState.appendLog(
+                            "Orden ${order.op} de ${session.counterpart}: " +
+                                if (result.ok) "OK — ${result.detail}" else "RECHAZADA — ${result.detail}",
+                        )
+                    }
+                }
+            },
         )
         listener = activeListener
 
-        val executor = Executors.newSingleThreadScheduledExecutor()
-        tickExecutor = executor
-        executor.scheduleWithFixedDelay(
+        val ticker = Executors.newSingleThreadScheduledExecutor()
+        tickExecutor = ticker
+        ticker.scheduleWithFixedDelay(
             { runCatching { tick(activeListener, probe) }
                 .onFailure { EnlaceState.appendLog("Tick falló: ${it.message}") } },
             0,
@@ -178,6 +221,8 @@ class EnlaceService : Service() {
     override fun onDestroy() {
         tickExecutor?.shutdownNow()
         tickExecutor = null
+        orderExecutor?.shutdownNow()
+        orderExecutor = null
         listener?.stop()
         listener = null
         wakeLock?.let { if (it.isHeld) it.release() }

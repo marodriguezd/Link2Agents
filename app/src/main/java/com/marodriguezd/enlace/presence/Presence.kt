@@ -10,9 +10,11 @@ data class PresenceSnapshot(
     val network: String,
     /** Foreground app package, or null when usage access is not granted. */
     val foregroundApp: String?,
-    /** True when a Shizuku app package is installed (F1 detection only; the Shizuku integration is F2). */
+    /** True when a Shizuku app package is installed. */
     val shizukuPresent: Boolean,
     val shizukuPackage: String?,
+    /** True when the Shizuku server is alive AND has granted Enlace its permission (F2). */
+    val shizukuGranted: Boolean = false,
 )
 
 /** Builds the presence frame of the channel protocol (see docs/PROTOCOL.md). */
@@ -39,6 +41,7 @@ object Presence {
         if (snapshot.shizukuPackage != null) {
             json.put("shizukuPackage", snapshot.shizukuPackage)
         }
+        json.put("shizukuGranted", snapshot.shizukuGranted)
         return json.toString()
     }
 }

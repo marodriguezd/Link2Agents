@@ -41,6 +41,19 @@ gigante.
 Si Java-WebSocket publica una estable corregida, la adopción puede
 reevaluarse contra esta nota.
 
+## Shizuku API (dev.rikka.shizuku:api + :provider) — adoptada (22 dic 2026)
+
+Para el ejecutor de F2 (pieza 1). Comprobación del 22 dic 2026:
+
+- Última versión completamente estable en Maven Central: **13.1.5**
+  (sep 2023; es la línea vigente del proyecto).
+- Licencia **MIT** (la que declara su propio POM), compatible con el
+  GPL-3.0 de Enlace.
+- **Sin vulnerabilidades conocidas** registradas para 13.1.5
+  (Maven Central / mvnrepository: «Vulnerabilities: None»).
+- La concede el servidor Shizuku que Miguel ya usa (su fork con
+  guardián); la librería es solo el cliente de ese servicio.
+
 ## Servidor/cliente Python (server/)
 
 - `websockets` (Python): última estable resuelta por uv al crear el

@@ -24,6 +24,7 @@ class EnlaceListener(
     private val counterpartTokens: () -> Map<String, String>,
     private val onEvent: (String) -> Unit,
     private val onPresenceRequest: (Session) -> Unit,
+    private val onOrder: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
 ) {
 
     class Session internal constructor(val conn: MiniWsServer.Connection) {
@@ -126,10 +127,11 @@ class EnlaceListener(
             }
             when (type) {
                 "presence_request" -> onPresenceRequest(session)
-                // F1: any other frame is only recorded. Orders are F2 and
-                // will be executed exclusively from the closed list.
+                // F2: orders go to the executor, which enforces the
+                // closed list and records every attempt in the history.
+                "order" -> frame?.let { onOrder(session, it) }
                 else -> onEvent(
-                    "Mensaje de ${session.counterpart} (F1: sin ejecutor): ${text.take(120)}",
+                    "Mensaje de ${session.counterpart}: ${text.take(120)}",
                 )
             }
         }

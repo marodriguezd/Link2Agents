@@ -163,6 +163,17 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   en el cliente Python. Salida y protocolo de órdenes en PLAN.md y
   `docs/PROTOCOL.md`. Las verificaciones en dispositivo se encolan
   hasta que Miguel devuelva el A059 (coordinación desde el principal).
+  **Pieza 1 hecha el 22 dic 2026 (en host):** API Shizuku 13.1.5
+  adoptada (MIT, sin vulnerabilidades conocidas;
+  `docs/dependencias.md`); ejecutor con la lista cerrada v1 tras la
+  interfaz `ShellRunner` — la ejecución real va por un **servicio de
+  usuario de Shizuku** (`ShellService` AIDL, deliberadamente tonto;
+  la API 13.1.5 no expone `newProcess`) —, historial visible
+  persistente (`OperationHistory`, JSONL en el almacenamiento privado,
+  tarjeta en la app) y kill switch triple (parar servicio, revocar
+  contraparte, revocar Shizuku). La presencia incluye
+  `shizukuGranted`. 44 tests de app en verde; la verificación en el
+  A059 queda encolada con el resto de F2.
 - **F3 — Integración con el protocolo de pasadas:** la app reporta los
   puntos de control de cada eslabón; la pasada agrupada se conduce por este
   canal y ADB/túnel queda de reserva.

@@ -20,6 +20,7 @@ class PresenceProbe(private val context: Context) {
         foregroundApp = foregroundApp(),
         shizukuPresent = shizukuPackage() != null,
         shizukuPackage = shizukuPackage(),
+        shizukuGranted = com.marodriguezd.enlace.config.ShizukuGate.isReady(),
     )
 
     private fun batteryIntent(): Intent? =
