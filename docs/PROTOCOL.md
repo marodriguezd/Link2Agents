@@ -275,6 +275,64 @@ verifica el SHA-256 contra el que traía el resultado de la orden.
 Las operaciones de pantalla exigen el **servicio de accesibilidad**
 activo (lo concede el dueño en Ajustes; no depende de Shizuku).
 
+## Puentes de flujo: el mecanismo general y `vm_service_tunnel`
+
+Principio de diseño: **todo lo nativo se generaliza dentro de la
+app** — como las clases genéricas que trabajan con un tipo T, un
+mecanismo general y parametrizable expresa las operaciones con
+flexibilidad sin depender de nada externo; cada uso concreto
+entra con nombre propio y sus raíles (el patrón de la lista de
+herramientas de Buddy: protocolo genérico, herramientas con
+nombre).
+
+El **puente de flujo** es ese mecanismo para los flujos de bytes:
+un canal bidireccional entre el cliente y un destino loopback
+**en el teléfono**, parametrizado por dos piezas que cada uso
+fija:
+
+- un **resolvedor**: de los argumentos del uso al puerto loopback
+  concreto. El cliente nunca nombra host ni puerto.
+- un **verificador**: el destino debe demostrar que habla el
+  protocolo esperado antes de que se puentee un solo byte.
+
+Frames (fuera de la cola de comandos, como las transferencias):
+
+```json
+{"type":"bridge_open","bridge":"<id>","use":"vm_service_tunnel","args":{"package":"com.example.app"}}
+{"type":"bridge_ack","bridge":"<id>","ok":true,"port":4321}
+{"type":"bridge_data","bridge":"<id>","seq":0,"data":"<base64, ≤16 KiB en crudo>"}
+{"type":"bridge_ack","bridge":"<id>","ok":true,"upto":0}
+{"type":"bridge_close","bridge":"<id>","reason":"…"}
+```
+
+El flujo va con **ventana**: `seq` estricto por sentido y acuses
+acumulativos (`bridge_ack` con `upto`); nadie corre más de
+**8 trozos** sin acuse, y pasarse cierra el puente. Un puente por
+sesión; sin tráfico en ningún sentido durante 120 s, se barre; si
+la sesión cae, el puente cae con ella. La apertura y el cierre
+quedan en el historial visible (la apertura rechazada también),
+con contraparte, paquete, puerto, duración y bytes por sentido.
+
+**Uso `vm_service_tunnel`** (catálogo `bridges`, puerta Shizuku):
+el cable del runner de tests de Flutter — el servicio VM de Dart
+del proceso de test — que antes tendía `adb forward`. Raíles:
+
+- Solo paquetes de la flota (`com.marodriguezd.*`); el único
+  argumento es `package`.
+- La app **descubre** el puerto en el dispositivo: procesos del
+  paquete (`pidof`), sus oyentes loopback (`ss -ltnp`), y
+  **verifica** cada candidato hablando con él — debe responder
+  como servicio VM de Dart — antes de conectar el socket.
+- Sin destino a petición, sin otros hosts, sin túnel TCP
+  genérico: si el uso no está en el catálogo de puentes, no se
+  abre nada.
+
+Lado cliente: `DeviceSession.open_vm_tunnel(package)` abre el
+puente y levanta un oyente TCP local (127.0.0.1, puerto efímero);
+`tunnel.uri(token)` da la URI que el runner espera, como si
+hubiera un `adb forward` detrás. El SDK TypeScript trae los
+constructores tipados del uso y de los frames (`bridges.ts`).
+
 ## Parada
 
 Detener el servicio desde la app o desde su notificación cierra el
