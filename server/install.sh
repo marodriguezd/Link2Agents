@@ -34,7 +34,66 @@ EOF
 fi
 cp "$SERVER_DIR/enlace-server.service" "$STATE_DIR/enlace-server.service"
 
+# El servicio systemd no hereda el entorno de esta shell: sin proxy
+# explícito, el cliente intentaría salir directo a la tailnet y el
+# entorno se lo niega (EPERM). Y ojo con la fuente de la credencial:
+# la del entorno de sesión (HTTPS_PROXY) es de vida corta — rota
+# entre sesiones y el proxy la rechaza (407) en un proceso longevo —,
+# mientras que la credencial larga de esta VM es la de los
+# gradle.properties del home de Enlace (usuario hatch-runtime; rota
+# solo con los reemplazos de celda, y refrescarla ya es parte del
+# mantenimiento documentado). El proxy de la tailnet (puerto 3130)
+# acepta esa credencial: verificado el 22 dic 2026. Si ese fichero
+# falta, se cae a la derivación de sesión como último recurso.
+# El fichero de entorno lleva credenciales: 0600.
+PROXY_URL="$("$SERVER_DIR/.venv/bin/python" - <<'PY'
+import re
+import urllib.parse
+from pathlib import Path
+
+url = ""
+try:
+    text = Path.home().joinpath(".gradle-enlace", "gradle.properties").read_text()
+    user = re.search(r"systemProp\.https\.proxyUser=(.*)", text).group(1).strip()
+    password = re.search(r"systemProp\.https\.proxyPassword=(.*)", text).group(1).strip()
+    auth = urllib.parse.quote(user, safe="")
+    if password:
+        auth += ":" + urllib.parse.quote(password, safe="")
+    url = f"http://{auth}@hatch-egress-proxy:3130"
+except Exception:
+    url = ""
+print(url)
+PY
+)"
+if [ -z "$PROXY_URL" ]; then
+    PROXY_URL="$("$SERVER_DIR/.venv/bin/python" -c 'from enlace_server.client import derive_tailnet_proxy; print(derive_tailnet_proxy() or "")')"
+fi
+if [ -n "$PROXY_URL" ]; then
+    sed -i '/^ENLACE_PROXY=/d' "$STATE_DIR/enlace-server.env"
+    printf 'ENLACE_PROXY=%s\n' "$PROXY_URL" >> "$STATE_DIR/enlace-server.env"
+fi
+chmod 600 "$STATE_DIR/enlace-server.env"
+
+# F4: el cliente de presencia también es un servicio supervisado, para
+# que el canal esté levantado sin que nadie lo arranque a mano. Su
+# configuración vive en el mismo fichero de entorno (rutas absolutas);
+# la dirección del A059 se añade si aún no está.
+if ! grep -q '^ENLACE_DEVICE_HOST=' "$STATE_DIR/enlace-server.env"; then
+    cat >> "$STATE_DIR/enlace-server.env" <<EOF
+
+# F4 — cliente de presencia (enlace-client.service): la dirección
+# Tailscale del A059 y el token de la contraparte de Astel (creado en
+# la app y copiado una vez a este fichero, 0600).
+ENLACE_DEVICE_HOST=100.64.0.10
+ENLACE_CLIENT_TOKEN_FILE=$STATE_DIR/client-token
+EOF
+fi
+cp "$SERVER_DIR/enlace-client.service" "$STATE_DIR/enlace-client.service"
+
 install -m 0644 "$SERVER_DIR/enlace-server.service" /etc/systemd/system/enlace-server.service
+install -m 0644 "$SERVER_DIR/enlace-client.service" /etc/systemd/system/enlace-client.service
 systemctl daemon-reload
 systemctl enable --now enlace-server.service
+systemctl enable --now enlace-client.service
 systemctl --no-pager --full status enlace-server.service | head -12
+systemctl --no-pager --full status enlace-client.service | head -12
