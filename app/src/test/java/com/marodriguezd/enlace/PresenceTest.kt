@@ -1,6 +1,6 @@
 package com.marodriguezd.enlace
 
-import com.marodriguezd.enlace.presence.Heartbeat
+import com.marodriguezd.enlace.presence.Presence
 import com.marodriguezd.enlace.presence.PresenceSnapshot
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -8,12 +8,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class HeartbeatTest {
+class PresenceTest {
 
     @Test
-    fun `heartbeat carries every presence field`() {
+    fun `presence frame carries every presence field`() {
         val json = JSONObject(
-            Heartbeat.buildJson(
+            Presence.buildJson(
                 snapshot = PresenceSnapshot(
                     batteryPct = 87,
                     charging = true,
@@ -27,7 +27,7 @@ class HeartbeatTest {
                 timestampEpochMs = 1_766_000_000_000L,
             ),
         )
-        assertEquals("heartbeat", json.getString("type"))
+        assertEquals("presence", json.getString("type"))
         assertEquals(87, json.getInt("batteryPct"))
         assertTrue(json.getBoolean("charging"))
         assertEquals("wifi", json.getString("network"))
@@ -39,7 +39,7 @@ class HeartbeatTest {
     @Test
     fun `optional fields are omitted when unknown`() {
         val json = JSONObject(
-            Heartbeat.buildJson(
+            Presence.buildJson(
                 snapshot = PresenceSnapshot(
                     batteryPct = -1,
                     charging = false,
@@ -59,16 +59,13 @@ class HeartbeatTest {
     }
 
     @Test
-    fun `auth frame is the only frame that carries the token`() {
-        val auth = JSONObject(Heartbeat.buildAuthJson("tok123", "Nothing A059", "0.1.0"))
-        assertEquals("auth", auth.getString("type"))
-        assertEquals("tok123", auth.getString("token"))
-        val heartbeat = Heartbeat.buildJson(
+    fun `presence frame never carries a token`() {
+        val frame = Presence.buildJson(
             PresenceSnapshot(50, false, "wifi", null, false, null),
             "Nothing A059",
             "0.1.0",
             0L,
         )
-        assertFalse(heartbeat.contains("tok123"))
+        assertFalse(frame.contains("token"))
     }
 }

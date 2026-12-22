@@ -33,6 +33,13 @@ Si Tailscale está caído o el teléfono no tiene dirección tailnet, el
 oyente queda apagado y la app sigue en **modo presencia local**
 (presencia y latidos visibles en el propio dispositivo).
 
+*Implementado el 22 dic 2026: el oyente vive en la app
+(`EnlaceListener` + `MiniWsServer`, RFC 6455 propio — ver
+`docs/dependencias.md`) y el cliente de Astel en
+`server/enlace_server/client.py`. Verificado sin el A059: el oyente,
+en loopback en los tests de la app; el cliente, contra un oyente
+falso equivalente en los tests del paquete Python.*
+
 ## Emparejamiento: tokens por contraparte
 
 Patrón Buddy: no hay un token único del canal, sino **un token por

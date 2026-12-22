@@ -10,8 +10,22 @@
 > protocolo y la base del cliente (registro de presencia y
 > `SilenceTracker` se reutilizan tal cual).
 
-El extremo del canal en el lado de Astel: un servidor WebSocket en
-Python (uv, `websockets`) que implementa `docs/PROTOCOL.md`:
+En este paquete vive también **el cliente de Astel**
+(`enlace_server/client.py`, el extremo vigente tras la inversión):
+marca al oyente de la app en el A059 con backoff exponencial (5 s →
+60 s), se autentica con el token de su contraparte
+(`ENLACE_CLIENT_TOKEN_FILE`, creado en la app y copiado una vez),
+confirma cada presencia con `ack`, mantiene el mismo registro de
+presencia consultable (`presence.json`) y aplica la vigilancia de
+silencio simétrica reutilizando `SilenceTracker`. Arranque:
+`ENLACE_DEVICE_HOST=<ip-tailscale-del-A059> uv run python -m
+enlace_server.client`. Probado contra un oyente falso equivalente
+(`tests/test_client.py`); la app se prueba en su lado con el mismo
+protocolo en loopback.
+
+El resto de este documento describe el servidor de referencia. Es un
+servidor WebSocket en Python (uv, `websockets`) que implementa
+`docs/PROTOCOL.md`:
 
 - Autentica cada conexión con el **token de emparejamiento** (primer
   frame; si no vale, cierra con 1008).

@@ -16,26 +16,30 @@ import androidx.core.content.ContextCompat
 import com.marodriguezd.enlace.BuildConfig
 import com.marodriguezd.enlace.MainActivity
 import com.marodriguezd.enlace.R
-import com.marodriguezd.enlace.channel.ChannelClient
-import com.marodriguezd.enlace.channel.ChannelState
+import com.marodriguezd.enlace.channel.EnlaceListener
+import com.marodriguezd.enlace.channel.ListenerState
 import com.marodriguezd.enlace.channel.LivenessWatchdog
+import com.marodriguezd.enlace.channel.TailnetAddress
+import com.marodriguezd.enlace.config.CounterpartStore
 import com.marodriguezd.enlace.config.EnlaceConfig
-import com.marodriguezd.enlace.config.TokenStore
-import com.marodriguezd.enlace.presence.Heartbeat
+import com.marodriguezd.enlace.presence.Presence
 import com.marodriguezd.enlace.presence.PresenceProbe
+import com.marodriguezd.enlace.presence.PresenceSnapshot
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
- * F1 foreground service: keeps the outbound channel alive and emits a
- * presence heartbeat every [HEARTBEAT_SECONDS] s. Stopping this service (or
- * revoking Shizuku, in F2) is Miguel's kill switch: it cuts everything.
+ * F1 foreground service: hosts the channel listener on the phone's own
+ * Tailscale address (the inverted channel, docs/PROTOCOL.md) and pushes
+ * a presence frame every [PRESENCE_SECONDS] s to authenticated
+ * counterparts. Stopping this service (or revoking Shizuku, in F2) is
+ * Miguel's kill switch: it cuts everything.
  */
 class EnlaceService : Service() {
 
-    private var channel: ChannelClient? = null
-    private var heartbeatExecutor: ScheduledExecutorService? = null
+    private var listener: EnlaceListener? = null
+    private var tickExecutor: ScheduledExecutorService? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -46,96 +50,136 @@ class EnlaceService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (channel != null) return START_STICKY
+        if (listener != null) return START_STICKY
 
         startForegroundCompat(buildNotification("Enlace activo"))
         EnlaceState.state.value = EnlaceState.state.value.copy(running = true)
         EnlaceState.appendLog("Servicio iniciado")
 
         val config = EnlaceConfig(this)
-        val tokenStore = TokenStore(this)
+        val counterpartStore = CounterpartStore(this)
         val probe = PresenceProbe(this)
 
         if (config.keepAwake) acquireWakeLock()
 
-        val client = ChannelClient(
-            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
-            appVersion = BuildConfig.VERSION_NAME,
-            onState = { state, detail ->
-                EnlaceState.state.value = EnlaceState.state.value.copy(
-                    channelState = state,
-                    channelDetail = detail,
-                )
-                EnlaceState.appendLog(detail)
-                notifyText(detail)
-            },
-            onMessage = { text ->
-                // F1: messages are only recorded. Orders are F2 and will be
-                // executed exclusively from the closed operation list.
-                EnlaceState.appendLog("Mensaje recibido (F1: sin ejecutor): ${text.take(120)}")
+        val activeListener = EnlaceListener(
+            counterpartTokens = { counterpartStore.tokenMap() },
+            onEvent = { line -> EnlaceState.appendLog(line) },
+            onPresenceRequest = { session ->
+                session.send(presenceJson(probe.snapshot()))
+                EnlaceState.appendLog("Presencia enviada a petición de ${session.counterpart}")
             },
         )
-        channel = client
-        client.start(config.endpoint) { tokenStore.load() }
+        listener = activeListener
 
         val executor = Executors.newSingleThreadScheduledExecutor()
-        heartbeatExecutor = executor
+        tickExecutor = executor
         executor.scheduleWithFixedDelay(
-            {
-                runCatching {
-                    val snapshot = probe.snapshot()
-                    val json = Heartbeat.buildJson(
-                        snapshot = snapshot,
-                        deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
-                        appVersion = BuildConfig.VERSION_NAME,
-                        timestampEpochMs = System.currentTimeMillis(),
-                    )
-                    val sent = client.send(json)
-                    val now = System.currentTimeMillis()
-                    val wasSilent = EnlaceState.state.value.serverSilent
-                    val silent = client.isConnected && LivenessWatchdog.isPeerSilent(
-                        lastInboundEpochMs = client.lastInboundEpochMs,
-                        connectedSinceEpochMs = client.connectedSinceEpochMs,
-                        nowEpochMs = now,
-                    )
-                    EnlaceState.state.value = EnlaceState.state.value.copy(
-                        lastHeartbeatEpochMs = now,
-                        lastSnapshot = snapshot,
-                        lastInboundEpochMs = client.lastInboundEpochMs,
-                        serverSilent = silent,
-                    )
-                    EnlaceState.appendLog(
-                        if (sent) "Latido enviado" else "Latido registrado en local (sin canal)",
-                    )
-                    // Bidirectional stay-alive: a VM silent beyond the
-                    // threshold is presumed stopped — flag it on the device
-                    // and force a fresh connection.
-                    if (silent) {
-                        if (!wasSilent) {
-                            EnlaceState.appendLog(
-                                "Sin respuesta del servidor desde hace más de 5 min: " +
-                                    "se presume parado; forzando reconexión",
-                            )
-                            notifyText("Servidor en silencio (>5 min): reconectando")
-                        }
-                        client.forceReconnect()
-                    } else if (wasSilent) {
-                        EnlaceState.appendLog("El servidor vuelve a responder")
-                    }
-                }.onFailure { EnlaceState.appendLog("Latido falló: ${it.message}") }
-            },
+            { runCatching { tick(activeListener, probe) }
+                .onFailure { EnlaceState.appendLog("Tick falló: ${it.message}") } },
             0,
-            HEARTBEAT_SECONDS,
+            PRESENCE_SECONDS,
             TimeUnit.SECONDS,
         )
         return START_STICKY
     }
 
+    /** One pass of the presence loop: (re)bind if needed, push, watch. */
+    private fun tick(activeListener: EnlaceListener, probe: PresenceProbe) {
+        val now = System.currentTimeMillis()
+        val snapshot = probe.snapshot()
+        val address = TailnetAddress.discover()
+
+        when {
+            address == null -> {
+                if (activeListener.isRunning) {
+                    activeListener.stop()
+                    EnlaceState.appendLog("Dirección Tailscale perdida: oyente detenido")
+                }
+                setListenerState(
+                    ListenerState.NO_TAILNET,
+                    "Sin dirección Tailscale: modo presencia local",
+                )
+            }
+            activeListener.boundAddress != address -> {
+                if (activeListener.isRunning) activeListener.stop()
+                activeListener.start(address)
+                setListenerState(
+                    ListenerState.LISTENING,
+                    "Escuchando en ws://$address:${EnlaceListener.PORT}${EnlaceListener.WS_PATH}",
+                )
+                notifyText("Escuchando en la dirección Tailscale del teléfono")
+            }
+            else -> setListenerState(
+                ListenerState.LISTENING,
+                "Escuchando en ws://$address:${EnlaceListener.PORT}${EnlaceListener.WS_PATH}",
+            )
+        }
+
+        val sent = if (activeListener.isRunning) {
+            activeListener.broadcastPresence(presenceJson(snapshot))
+        } else {
+            0
+        }
+        activeListener.closeStaleUnauthenticated(now, AUTH_TIMEOUT_MS)
+
+        val (lastInbound, connectedSince) = activeListener.aggregateInbound()
+        val hasSession = connectedSince > 0L
+        val wasSilent = EnlaceState.state.value.clientSilent
+        val silent = hasSession && LivenessWatchdog.isPeerSilent(
+            lastInboundEpochMs = lastInbound,
+            connectedSinceEpochMs = connectedSince,
+            nowEpochMs = now,
+        )
+        EnlaceState.state.value = EnlaceState.state.value.copy(
+            lastPresenceEpochMs = now,
+            lastSnapshot = snapshot,
+            lastInboundEpochMs = lastInbound,
+            clientSilent = silent,
+            connectedCounterparts = activeListener.connectedCounterparts(),
+        )
+        EnlaceState.appendLog(
+            if (sent > 0) {
+                "Presencia enviada ($sent ${if (sent == 1) "sesión" else "sesiones"})"
+            } else {
+                "Presencia registrada en local (sin sesión conectada)"
+            },
+        )
+        // Mirrored stay-alive: a connected counterpart silent beyond the
+        // threshold is presumed stopped — flagged on the device. (A
+        // counterpart that never connects is absence, not silence.)
+        if (silent && !wasSilent) {
+            EnlaceState.appendLog(
+                "La contraparte conectada lleva más de 5 min en silencio: se presume parada",
+            )
+            notifyText("Contraparte en silencio (>5 min)")
+        } else if (!silent && wasSilent) {
+            EnlaceState.appendLog("La contraparte vuelve a dar señales")
+        }
+    }
+
+    private fun setListenerState(state: ListenerState, detail: String) {
+        val current = EnlaceState.state.value
+        if (current.listenerState != state || current.listenerDetail != detail) {
+            EnlaceState.state.value = current.copy(
+                listenerState = state,
+                listenerDetail = detail,
+            )
+        }
+    }
+
+    private fun presenceJson(snapshot: PresenceSnapshot): String = Presence.buildJson(
+        snapshot = snapshot,
+        deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}",
+        appVersion = BuildConfig.VERSION_NAME,
+        timestampEpochMs = System.currentTimeMillis(),
+    )
+
     override fun onDestroy() {
-        heartbeatExecutor?.shutdownNow()
-        heartbeatExecutor = null
-        channel?.shutdown()
-        channel = null
+        tickExecutor?.shutdownNow()
+        tickExecutor = null
+        listener?.stop()
+        listener = null
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         EnlaceState.state.value = ServiceState()
@@ -201,7 +245,8 @@ class EnlaceService : Service() {
         const val ACTION_STOP = "com.marodriguezd.enlace.action.STOP"
         private const val CHANNEL_ID = "enlace_canal"
         private const val NOTIFICATION_ID = 1001
-        private const val HEARTBEAT_SECONDS = 30L
+        private const val PRESENCE_SECONDS = 30L
+        private const val AUTH_TIMEOUT_MS = 30_000L
         private const val WAKE_LOCK_TAG = "Enlace::PasadaWakeLock"
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
 
