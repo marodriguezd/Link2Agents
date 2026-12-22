@@ -55,6 +55,14 @@ object Commands {
     fun listeningSockets(): List<String> =
         listOf("ss", "-ltnp")
 
+    /**
+     * The process's own log (bridge resolver fallback): the Dart VM
+     * announces its service URI there at startup, and `--pid` ties
+     * the announcement to exactly this process.
+     */
+    fun vmServiceLog(pid: Int): List<String> =
+        listOf("logcat", "-d", "--pid", pid.toString())
+
     /** The named shell catalog: name → argv. No free-form shell in v1. */
     val SHELL_CATALOG: Map<String, List<String>> = mapOf(
         "device_info" to listOf(

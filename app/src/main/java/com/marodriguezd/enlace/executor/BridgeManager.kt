@@ -348,7 +348,13 @@ fun interface VmServiceResolver {
  * identity: the package's process ids (`pidof`), its loopback
  * listeners (`ss -ltnp`), and a protocol probe of each candidate —
  * the port is accepted only when the socket behind it answers as
- * a Dart VM service. Pure parsing + injected probe: unit-testable.
+ * a Dart VM service. When `ss` cannot attribute the listeners
+ * (the shell identity cannot read other apps' /proc/<pid>/fd, so
+ * their sockets come back ownerless), the fallback is the VM
+ * service's own startup announcement in the process's logcat
+ * (`logcat --pid`): attribution by the process itself, still
+ * gated by the same probe. Pure parsing + injected probe:
+ * unit-testable.
  */
 class ShellVmServiceResolver(
     private val runner: ShellRunner,
@@ -366,28 +372,56 @@ class ShellVmServiceResolver(
             )
         }
         val ssResult = runner.run(Commands.listeningSockets())
-        if (!ssResult.ok) {
-            return VmServiceResolver.Result.Rejected(
-                "no se pudo enumerar los oyentes (ss falló: código ${ssResult.exitCode})",
-            )
+        var unverifiedCandidates: List<Int> = emptyList()
+        if (ssResult.ok) {
+            val candidates = parseLoopbackListeners(ssResult.stdout, pids)
+            val verified = candidates.firstOrNull { probe(it) }
+            if (verified != null) {
+                return VmServiceResolver.Result.Found(verified)
+            }
+            unverifiedCandidates = candidates
         }
-        val candidates = parseLoopbackListeners(ssResult.stdout, pids)
-        if (candidates.isEmpty()) {
-            return VmServiceResolver.Result.Rejected(
-                "el proceso de $packageName no escucha en loopback (servicio VM no activo)",
-            )
+        // Respaldo: bajo la identidad shell, `ss -p` no puede atribuir
+        // los sockets de OTRAS apps (no puede leer sus /proc/<pid>/fd),
+        // así que un proceso Flutter real aparece «sin oyentes». Pero
+        // el servicio VM se anuncia a sí mismo en el logcat AL
+        // ARRANCAR, y `logcat --pid` ata el anuncio a ESTE proceso:
+        // atribución exacta por el otro extremo. La sonda sigue
+        // verificando que el puerto habla como servicio VM.
+        val announced = pids.firstNotNullOfOrNull { pid ->
+            val log = runner.run(Commands.vmServiceLog(pid))
+            if (log.ok) parseAnnouncedPort(log.stdout) else null
         }
-        val verified = candidates.firstOrNull { probe(it) }
-            ?: return VmServiceResolver.Result.Rejected(
+        if (announced != null) {
+            return if (probe(announced)) {
+                VmServiceResolver.Result.Found(announced)
+            } else {
+                VmServiceResolver.Result.Rejected(
+                    "el servicio VM que $packageName anuncia (puerto $announced) " +
+                        "no respondió a la sonda",
+                )
+            }
+        }
+        if (unverifiedCandidates.isNotEmpty()) {
+            return VmServiceResolver.Result.Rejected(
                 "ningún oyente de $packageName respondió como servicio VM de Dart " +
-                    "(candidatos: ${candidates.joinToString()})",
+                    "(candidatos: ${unverifiedCandidates.joinToString()})",
             )
-        return VmServiceResolver.Result.Found(verified)
+        }
+        val ssNote = if (ssResult.ok) {
+            " · ${ssStats(ssResult.stdout)}"
+        } else {
+            " · ss falló (código ${ssResult.exitCode})"
+        }
+        return VmServiceResolver.Result.Rejected(
+            "el proceso de $packageName no escucha en loopback (servicio VM no activo)$ssNote",
+        )
     }
 
     companion object {
         private val LOCAL_REGEX = Regex("""127\.0\.0\.1:(\d+)""")
         private val PID_REGEX = Regex("""pid=(\d+)""")
+        private val ANNOUNCE_REGEX = Regex("""listening on http://127\.0\.0\.1:(\d+)""")
 
         /** Loopback listener ports owned by [pids], from `ss -ltnp` output. */
         fun parseLoopbackListeners(ssOutput: String, pids: Set<Int>): List<Int> =
@@ -403,6 +437,21 @@ class ShellVmServiceResolver(
                 .distinct()
                 .sorted()
                 .toList()
+
+        /** The last VM-service announcement port in a pid's logcat, if any. */
+        fun parseAnnouncedPort(logcatOutput: String): Int? =
+            ANNOUNCE_REGEX.findAll(logcatOutput)
+                .lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+
+        /** What `ss` actually showed — the rejection detail is the only
+         *  window into on-device discovery, so it carries the counts. */
+        fun ssStats(ssOutput: String): String {
+            val lines = ssOutput.lines()
+            val listen = lines.count { it.contains("LISTEN") }
+            val loopback = lines.count { it.contains("LISTEN") && LOCAL_REGEX.containsMatchIn(it) }
+            val attributed = lines.count { it.contains("LISTEN") && PID_REGEX.containsMatchIn(it) }
+            return "ss: $listen LISTEN, $loopback en loopback, $attributed con pid"
+        }
     }
 }
 
