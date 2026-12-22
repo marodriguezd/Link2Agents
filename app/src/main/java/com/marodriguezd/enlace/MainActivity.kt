@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,7 +42,9 @@ import com.marodriguezd.enlace.config.EnlaceConfig
 import com.marodriguezd.enlace.presence.PresenceProbe
 import com.marodriguezd.enlace.service.EnlaceService
 import com.marodriguezd.enlace.service.EnlaceState
+import com.marodriguezd.enlace.ui.EnlaceSquircleSmall
 import com.marodriguezd.enlace.ui.EnlaceTheme
+import com.marodriguezd.enlace.ui.GlassCard
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -148,15 +149,14 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
         Text(
             "El endpoint del canal vive en este teléfono: Enlace escucha " +
                 "solo en su dirección Tailscale y Astel se conecta desde su " +
-                "VM. F1: oyente y presencia. El ejecutor Shizuku llega en F2.",
+                "VM. El ejecutor (Shizuku y accesibilidad) opera por el " +
+                "canal — instalar, lanzar, permisos, shell y pantalla — y " +
+                "todo queda en el historial visible.",
             style = MaterialTheme.typography.bodyMedium,
         )
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Estado", style = MaterialTheme.typography.titleMedium)
                 Text("Servicio: ${if (serviceState.running) "activo" else "detenido"}")
                 Text("Oyente: ${serviceState.listenerState} — ${serviceState.listenerDetail}")
@@ -194,6 +194,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                         color = MaterialTheme.colorScheme.error,
                     )
                     OutlinedButton(
+                        shape = EnlaceSquircleSmall,
                         onClick = {
                             com.marodriguezd.enlace.config.ShizukuGate.requestPermission()
                         },
@@ -209,6 +210,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                         color = MaterialTheme.colorScheme.error,
                     )
                     OutlinedButton(
+                        shape = EnlaceSquircleSmall,
                         onClick = {
                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         },
@@ -222,6 +224,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                 }
                 if (snapshot.foregroundApp == null) {
                     OutlinedButton(
+                        shape = EnlaceSquircleSmall,
                         onClick = {
                             context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                         },
@@ -232,11 +235,8 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Contrapartes", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Cada contraparte tiene su propio token, revocable por " +
@@ -255,6 +255,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                     ) {
                         Text(name, modifier = Modifier.weight(1f))
                         OutlinedButton(
+                            shape = EnlaceSquircleSmall,
                             onClick = {
                                 counterpartStore.tokenOf(name)?.let {
                                     clipboard.setText(AnnotatedString(it))
@@ -262,6 +263,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                             },
                         ) { Text("Copiar token") }
                         OutlinedButton(
+                            shape = EnlaceSquircleSmall,
                             onClick = {
                                 counterpartStore.revoke(name)
                                 counterparts = counterpartStore.names()
@@ -276,9 +278,11 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                     onValueChange = { newName = it },
                     label = { Text("Nombre de la nueva contraparte (p. ej. VM de Astel)") },
                     singleLine = true,
+                    shape = EnlaceSquircleSmall,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Button(
+                    shape = EnlaceSquircleSmall,
                     onClick = {
                         val name = newName.trim()
                         val token = counterpartStore.create(name)
@@ -297,6 +301,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                     Text(token, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
+                            shape = EnlaceSquircleSmall,
                             onClick = { clipboard.setText(AnnotatedString(token)) },
                         ) { Text("Copiar") }
                         OutlinedButton(onClick = { justCreated = null }) {
@@ -307,11 +312,8 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Ajustes", style = MaterialTheme.typography.titleMedium)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(
@@ -332,6 +334,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                         color = MaterialTheme.colorScheme.error,
                     )
                     OutlinedButton(
+                        shape = EnlaceSquircleSmall,
                         onClick = {
                             context.startActivity(BatteryExemption.requestIntent(context))
                         },
@@ -347,51 +350,60 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(
+                shape = EnlaceSquircleSmall,
                 onClick = { EnlaceService.start(context) },
                 enabled = !serviceState.running,
                 modifier = Modifier.weight(1f),
             ) { Text("Iniciar servicio") }
             OutlinedButton(
+                shape = EnlaceSquircleSmall,
                 onClick = { EnlaceService.stop(context) },
                 enabled = serviceState.running,
                 modifier = Modifier.weight(1f),
             ) { Text("Detener (parada total)") }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text("Historial de operaciones", style = MaterialTheme.typography.titleMedium)
-                if (history.isEmpty()) {
-                    Text("Sin operaciones todavía: aquí quedará todo lo que Astel haga en el móvil.")
-                } else {
-                    history.asReversed().take(30).forEach { entry ->
-                        Text(
-                            "${formatTime(entry.timestampMs)} · ${entry.counterpart} · " +
-                                "${entry.op} ${entry.summary} → " +
-                                com.marodriguezd.enlace.executor.historyEntryLabel(entry) +
-                                " · ${entry.detail}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
+        HistorialCard(history = history)
+
+        RegistroCard(log = log)
+    }
+}
+
+@Composable
+internal fun HistorialCard(
+    history: List<com.marodriguezd.enlace.executor.OperationHistory.Entry>,
+    modifier: Modifier = Modifier,
+) {
+    GlassCard(modifier = modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Historial de operaciones", style = MaterialTheme.typography.titleMedium)
+            if (history.isEmpty()) {
+                Text("Sin operaciones todavía: aquí quedará todo lo que Astel haga en el móvil.")
+            } else {
+                history.asReversed().take(30).forEach { entry ->
+                    Text(
+                        "${formatTime(entry.timestampMs)} · ${entry.counterpart} · " +
+                            "${entry.op} ${entry.summary} → " +
+                            com.marodriguezd.enlace.executor.historyEntryLabel(entry) +
+                            " · ${entry.detail}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }
+    }
+}
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text("Registro", style = MaterialTheme.typography.titleMedium)
-                if (log.isEmpty()) {
-                    Text("Sin actividad todavía.")
-                } else {
-                    log.asReversed().forEach { line ->
-                        Text(line, style = MaterialTheme.typography.bodySmall)
-                    }
+@Composable
+internal fun RegistroCard(log: List<String>, modifier: Modifier = Modifier) {
+    GlassCard(modifier = modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Registro", style = MaterialTheme.typography.titleMedium)
+            if (log.isEmpty()) {
+                Text("Sin actividad todavía.")
+            } else {
+                log.asReversed().forEach { line ->
+                    Text(line, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

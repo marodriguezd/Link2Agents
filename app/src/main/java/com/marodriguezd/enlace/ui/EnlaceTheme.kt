@@ -97,13 +97,12 @@ internal val EnlaceLightColorScheme = lightColorScheme(
 )
 
 @Composable
-fun EnlaceTheme(content: @Composable () -> Unit) {
+fun EnlaceTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) {
-            EnlaceDarkColorScheme
-        } else {
-            EnlaceLightColorScheme
-        },
+        colorScheme = if (darkTheme) EnlaceDarkColorScheme else EnlaceLightColorScheme,
         typography = EnlaceTypography,
         content = content,
     )
