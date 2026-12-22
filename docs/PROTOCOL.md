@@ -1,24 +1,23 @@
-# Protocolo del canal Enlace (F1)
+# Protocolo del canal de Link2Agents
 
-## Quién escucha y quién marca (inversión del 22 dic 2026)
+## Quién escucha y quién marca (el canal invertido)
 
-Diseño original: la app marcaba hacia un servidor en la VM del agente.
-Ese diseño chocó con un hecho de plataforma verificado en la doc del
-conector Tailscale de Muse: **el cliente Tailscale de la VM es de
-solo salida** — «joins as a client only; it makes outgoing connections
-and accepts none, hosts nothing» —, así que el móvil nunca podría
-entrar a la VM. El teléfono, en cambio, es un nodo Tailscale completo y sí
-acepta entrantes (el puente ADB ya funcionaba así: la VM salía hacia
-el móvil).
+El primer diseño hacía que la app marcara hacia un servidor en la
+máquina del agente. Chocó con un hecho de plataforma frecuente: en
+muchos entornos el cliente Tailscale del agente es **de solo
+salida** — puede abrir conexiones, pero no acepta entrantes ni
+aloja nada —, así que el móvil nunca podría entrar a esa máquina.
+El teléfono, en cambio, es un nodo Tailscale completo y sí acepta
+entrantes.
 
 **El canal se invierte**, con el patrón del modo tailnet de
 Buddy:
 
-- **La app es el servidor:** Enlace escucha WebSocket **solo en la
-  dirección Tailscale del propio teléfono** (la descubre en tiempo de
-  ejecución entre sus interfaces, en el rango 100.64.0.0/10; nunca en
-  0.0.0.0: sin superficie en la LAN ni en internet). Puerto **8787**,
-  ruta **`/enlace`**.
+- **La app es el servidor:** Link2Agents escucha WebSocket **solo
+  en la dirección Tailscale del propio teléfono** (la descubre en
+  tiempo de ejecución entre sus interfaces, en el rango
+  100.64.0.0/10; nunca en 0.0.0.0: sin superficie en la LAN ni en
+  internet). Puerto **8787**, ruta **`/enlace`**.
 - **El agente es el cliente:** su extremo marca hacia
   `ws://<ip-tailscale-del-telefono>:8787/enlace` como conexión saliente,
   que es justo lo que su VM sí puede hacer, con reconexión y backoff
@@ -31,12 +30,12 @@ Si Tailscale está caído o el teléfono no tiene dirección tailnet, el
 oyente queda apagado y la app sigue en **modo presencia local**
 (presencia y latidos visibles en el propio dispositivo).
 
-*Implementado el 22 dic 2026: el oyente vive en la app
-(`EnlaceListener` + `MiniWsServer`, RFC 6455 propio — ver
-`docs/dependencias.md`) y el cliente del agente en
-`server/enlace_server/client.py`. Verificado sin el teléfono: el oyente,
-en loopback en los tests de la app; el cliente, contra un oyente
-falso equivalente en los tests del paquete Python.*
+*Implementación: el oyente vive en la app (`EnlaceListener` +
+`MiniWsServer`, RFC 6455 propio — ver `docs/dependencias.md`) y el
+cliente del agente en `server/enlace_server/client.py`. Ambos
+extremos se verifican sin el teléfono: el oyente, en loopback en
+los tests de la app; el cliente, contra un oyente falso equivalente
+en los tests del paquete Python.*
 
 ## Emparejamiento: tokens por contraparte
 
@@ -184,7 +183,7 @@ app. La presencia incluye desde esta pieza `shizukuGranted`.*
 
 ## Cola de comandos, conjuntos y sincronización (piel TS, P2)
 
-El diseño de la capa de comandos (`docs/diseno-piel-ts.md`) fija la
+El diseño de la capa de comandos (`docs/design-notes.md`) fija la
 semántica: **todo comando se encola en el dispositivo** y se ejecuta
 desde su cola FIFO de un hilo; el canal entrega y recoge, no
 sostiene la ejecución.

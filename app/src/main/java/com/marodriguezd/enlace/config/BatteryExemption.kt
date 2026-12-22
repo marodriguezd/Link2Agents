@@ -10,7 +10,7 @@ import androidx.core.net.toUri
 /**
  * Battery-optimization exemption: without it the system may kill the
  * foreground service between passes (survival gap from the Buddy study,
- * docs/buddy-investigacion.md §4). Asked from the pairing screen, like
+ * docs/design-notes.md). Asked from the pairing screen, like
  * Buddy's setup does; the user grants or denies it in system settings.
  */
 object BatteryExemption {
