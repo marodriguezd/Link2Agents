@@ -4,7 +4,7 @@
  *
  * Semántica espejo de `DeviceSession` (server/enlace_server/
  * device.py), ampliada con la capa de comandos del diseño
- * (docs/diseno-piel-ts.md): cada comando nace con un `cmd` (uuid)
+ * (docs/design-notes.md): cada comando nace con un `cmd` (uuid)
  * que es su nombre para siempre; la app acusa recibo al encolarlo
  * (`{type:"ack", cmd}`) y el resultado llega correlado por `id`
  * (`{type:"result", id, ok, detail, output?}`). Los conjuntos se

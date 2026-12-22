@@ -1,6 +1,6 @@
 # enlace-ops — la piel TypeScript de Enlace
 
-SDK TypeScript del canal Enlace (diseño en `docs/diseno-piel-ts.md`):
+SDK TypeScript del canal Enlace (diseño en `docs/design-notes.md`):
 constructores tipados de las operaciones, validador de raíles en
 tiempo de ejecución y cliente WebSocket del canal. **El catálogo
 manda**: la lista cerrada vive en `ops/catalog.json`; este paquete la
