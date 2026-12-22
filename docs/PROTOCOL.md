@@ -133,16 +133,42 @@ protocolo (verificada con cliente falso: auth, ack, presencia,
 silencio y recuperación) y como posible anfitrión el día que el
 Tailscale de Muse acepte entrantes; no es el despliegue actual.
 
-## Órdenes (F2, aún no implementadas)
+## Órdenes (F2): frames y lista cerrada v1
 
-En F1 la app solo registra los mensajes entrantes en su registro
-visible. En F2 las órdenes viajarán de Astel a la app por esta misma
-conexión (cliente → servidor) y serán un conjunto cerrado de
-operaciones (instalar/desinstalar, lanzar, permisos, shell,
-capturas), cada una quedará en el historial visible de la app, y lo
-que quede fuera de la lista cerrada no se ejecutará. Desinstalar apps
-ajenas a la flota o borrar datos: excluido o con confirmación en
-pantalla. Sin root; sin reset de fábrica.
+Las órdenes viajan de Astel a la app por la misma conexión
+(cliente → servidor), solo desde sesiones autenticadas:
+
+```json
+{"type":"order","id":"<id único>","op":"launch_app","args":{"package":"com.marodriguezd.enlace"}}
+```
+
+Y la app responde siempre, y registra la operación en su historial
+visible (con la contraparte que la pidió):
+
+```json
+{"type":"result","id":"<el mismo id>","ok":true,"detail":"…","output":"…(recortado)"}
+```
+
+**Lista cerrada v1** (fuera de ella, nada se ejecuta; `op`
+desconocida = `ok:false`):
+
+| op | args | Raíl |
+|---|---|---|
+| `ping` | — | Solo responde; prueba de vida del ejecutor |
+| `launch_app` | `package` | Cualquier app instalada |
+| `grant_permission` / `revoke_permission` | `package`, `permission` | Solo paquetes de la flota (`com.marodriguezd.*`); permiso con formato válido |
+| `uninstall` | `package` | Solo flota, y **nunca** `com.marodriguezd.enlace` |
+| `install_from_path` | `path` | Solo rutas bajo los directorios permitidos (caché de la app, `/data/local/tmp/enlace`) y ficheros `.apk` |
+| `shell` | `command` | Solo comandos **con nombre** del catálogo (sin texto libre): `device_info`, `fleet_packages`, `battery`, `storage` |
+
+Toda orden exige Shizuku vivo y concedido (salvo `ping`); sin él, el
+resultado es `ok:false` con el motivo. La ejecución pasa por comandos
+del sistema con identidad shell vía Shizuku, con tiempo límite y
+salida recortada. La transferencia de APKs por el canal (pieza 2 de
+F2) añadirá la subida en trozos con hash; la pantalla por
+accesibilidad (pieza 3) añadirá sus operaciones con el raíl de texto
+de Buddy (nunca contraseñas, códigos ni datos de pago). Sin root; sin
+reset de fábrica.
 
 ## Parada
 
