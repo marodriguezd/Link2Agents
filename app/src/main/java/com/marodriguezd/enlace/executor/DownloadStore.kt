@@ -10,9 +10,11 @@ import java.util.Base64
  * mirroring the upload protocol. One download per id, removed once
  * fully sent. Pure JVM logic.
  */
-class DownloadStore {
+class DownloadStore(
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) {
 
-    private data class Item(val bytes: ByteArray)
+    private data class Item(val bytes: ByteArray, val createdMs: Long)
 
     private val items = mutableMapOf<String, Item>()
 
@@ -20,8 +22,22 @@ class DownloadStore {
 
     @Synchronized
     fun put(id: String, bytes: ByteArray): Meta {
-        items[id] = Item(bytes)
+        items[id] = Item(bytes, nowMs())
+        // F5: an uncollected screenshot must not live forever — keep
+        // only the newest few downloads.
+        while (items.size > MAX_ITEMS) {
+            val oldest = items.minByOrNull { it.value.createdMs }?.key ?: break
+            items.remove(oldest)
+        }
         return metaOf(bytes)
+    }
+
+    /** F5: drops downloads older than the TTL; returns how many fell. */
+    @Synchronized
+    fun sweep(now: Long = nowMs()): Int {
+        val expired = items.filterValues { now - it.createdMs > TTL_MS }.keys
+        expired.forEach { items.remove(it) }
+        return expired.size
     }
 
     @Synchronized
@@ -59,5 +75,7 @@ class DownloadStore {
 
     companion object {
         const val CHUNK_BYTES = 24 * 1024
+        const val TTL_MS = 10 * 60_000L
+        const val MAX_ITEMS = 3
     }
 }

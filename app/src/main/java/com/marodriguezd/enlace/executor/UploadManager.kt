@@ -130,6 +130,20 @@ class UploadManager(
         session.partialFile.delete()
     }
 
+    /**
+     * F5: deletes every leftover partial file (uploads that died with
+     * a previous process or a dropped session). Run at service start;
+     * returns how many partials were swept.
+     */
+    @Synchronized
+    fun sweepPartials(): Int {
+        if (!partialDir.exists()) return 0
+        val partials = partialDir.listFiles { f -> f.name.endsWith(".part") } ?: return 0
+        var swept = 0
+        partials.forEach { if (it.delete()) swept++ }
+        return swept
+    }
+
     @Synchronized
     fun activeUploads(): Set<String> = sessions.keys.toSet()
 

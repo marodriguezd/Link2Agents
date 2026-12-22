@@ -27,6 +27,7 @@ class EnlaceListener(
     private val onOrder: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onUpload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onDownload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
+    private val onSessionClosed: (Session) -> Unit = {},
 ) {
 
     class Session internal constructor(val conn: MiniWsServer.Connection) {
@@ -96,6 +97,13 @@ class EnlaceListener(
 
     private inner class Handler : MiniWsServer.Handler {
         override fun onOpen(conn: MiniWsServer.Connection) {
+            // F5: cap simultaneous sessions so a reconnect storm cannot
+            // consume the phone unboundedly.
+            if (sessions.size >= MAX_SESSIONS) {
+                onEvent("Sesión rechazada por exceso de sesiones (${conn.remoteAddress})")
+                conn.close(1013, "too many sessions")
+                return
+            }
             sessions[conn] = Session(conn)
             onEvent("Conexión entrante desde ${conn.remoteAddress} (sin autenticar)")
         }
@@ -153,11 +161,13 @@ class EnlaceListener(
                     "Conexión cerrada (${conn.remoteAddress}, código $code)"
                 },
             )
+            onSessionClosed(session)
         }
     }
 
     companion object {
         const val PORT = 8787
         const val WS_PATH = "/enlace"
+        const val MAX_SESSIONS = 8
     }
 }

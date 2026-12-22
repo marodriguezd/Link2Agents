@@ -203,6 +203,12 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   puntos de control de cada eslabón; la pasada agrupada se conduce por este
   canal y ADB/túnel queda de reserva.
 
+**F5 hecha el 22 dic 2026:** endurecimiento del oyente — al caer una
+sesión, sus subidas a medias se abortan y el parcial se borra; al
+arrancar el servicio se barren los parciales huérfanos; las
+descargas caducan (TTL 10 min, máx. 3, barrido en el tick); tope de
+8 sesiones simultáneas (cierre 1013). 62 tests de app en verde.
+
 **F4 hecha el 22 dic 2026:** el cliente de presencia corre como
 servicio systemd supervisado (`server/enlace-client.service`, lo
 instala `server/install.sh`, `Restart=always`, verificado activo y
