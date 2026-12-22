@@ -90,6 +90,13 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   notificación, pantalla) y fuerza reconexión. La mitad simétrica (la VM
   presume caída la app si no late en 5 min) se implementa con el servidor.
   Detalle en `docs/PROTOCOL.md` y en el añadido final de `PLAN.md`.
+  **Supervivencia** (pieza lanzada el 22 dic 2026 desde el estudio de
+  Buddy, §3.4 del informe): `BootReceiver` + `RestartPolicy` rearrancan
+  el servicio tras un reinicio del teléfono o una actualización de la
+  app **solo si estaba en marcha** (`ServiceRunState` registra la
+  intención en cada arranque/parada explícitos), y la pantalla de
+  emparejamiento pide la **exención de optimización de batería**
+  (`BatteryExemption`) para que el sistema no mate el servicio.
 - **F2 — Ejecutor Shizuku:** instalar/desinstalar, lanzar, permisos, shell,
   capturas; historial visible y rieles del §2 mecanizados.
 - **F3 — Integración con el protocolo de pasadas:** la app reporta los
