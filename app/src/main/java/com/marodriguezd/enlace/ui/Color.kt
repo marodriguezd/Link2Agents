@@ -1,0 +1,87 @@
+package com.marodriguezd.enlace.ui
+
+import androidx.compose.ui.graphics.Color
+
+/**
+ * Verdigrís, la identidad de la casa: los valores muestreados del
+ * render real de Project Mountain (fondo #11131A, superficie
+ * #1A1B23, primario #A5D48B, secundario #85D7AE, terciario
+ * #FFB86A; tabla en `~/workspace/zen-120/verdigris-sample.md`),
+ * en la misma codificación Compose que Aura — la otra app nativa
+ * de la flota — hizo de esa tabla. El render manda: donde la
+ * tabla no tiene muestra (roles «on» secundarios, claro), se
+ * derivan como derivó Aura, y queda dicho en cada caso.
+ *
+ * El esquema oscuro es el muestreado; el claro es la derivación
+ * DV-5 de la flota (Mountain no tiene render claro muestreado).
+ */
+
+// --- Oscuro (muestreado del render de Mountain) ---
+
+val PrimaryDark = Color(0xFFA5D48B)
+val OnPrimaryDark = Color(0xFF123802)
+val PrimaryContainerDark = Color(0xFF295017)
+val OnPrimaryContainerDark = Color(0xFFC0F0A5)
+val InversePrimaryDark = Color(0xFF3B6328)
+val SecondaryDark = Color(0xFF85D7AE)
+val OnSecondaryDark = Color(0xFF003730)
+val SecondaryContainerDark = Color(0xFF404E40)
+val OnSecondaryContainerDark = Color(0xFF92D59F)
+val TertiaryDark = Color(0xFFFFB86A)
+val OnTertiaryDark = Color(0xFF2A2A63)
+val TertiaryContainerDark = Color(0xFF503227)
+val OnTertiaryContainerDark = Color(0xFFFFB86A)
+val ErrorDark = Color(0xFFFFB4AB)
+val OnErrorDark = Color(0xFF601410)
+val ErrorContainerDark = Color(0xFF560D16)
+val OnErrorContainerDark = Color(0xFFFFDAD6)
+val SurfaceDark = Color(0xFF11131A)
+val OnSurfaceDark = Color(0xFFFFFFFF)
+val SurfaceVariantDark = Color(0xFF26282E)
+val OnSurfaceVariantDark = Color(0xFFC4C5D6)
+val OutlineDark = Color(0xFF545560)
+val OutlineVariantDark = Color(0xFF2C2E36)
+val SurfaceDimDark = Color(0xFF11131A)
+val SurfaceBrightDark = Color(0xFF373941)
+val SurfaceContainerLowestDark = Color(0xFF0A0C11)
+val SurfaceContainerLowDark = Color(0xFF1A1B23)
+val SurfaceContainerDark = Color(0xFF1E2029)
+val SurfaceContainerHighDark = Color(0xFF24282B)
+val SurfaceContainerHighestDark = Color(0xFF33343C)
+val InverseSurfaceDark = Color(0xFFE6E7ED)
+val InverseOnSurfaceDark = Color(0xFF1B1C22)
+
+// --- Claro (derivación DV-5 de la flota, como en Aura) ---
+
+val PrimaryLight = Color(0xFF3B6328)
+val OnPrimaryLight = Color(0xFFFFFFFF)
+val PrimaryContainerLight = Color(0xFFD3EDC2)
+val OnPrimaryContainerLight = Color(0xFF1E3315)
+val InversePrimaryLight = Color(0xFF92D59F)
+val SecondaryLight = Color(0xFF0B7668)
+val OnSecondaryLight = Color(0xFFFFFFFF)
+val SecondaryContainerLight = Color(0xFFA3EADA)
+val OnSecondaryContainerLight = Color(0xFF00201C)
+val TertiaryLight = Color(0xFF4E50CF)
+val OnTertiaryLight = Color(0xFFFFFFFF)
+val TertiaryContainerLight = Color(0xFFE0E0FF)
+val OnTertiaryContainerLight = Color(0xFF191A55)
+val ErrorLight = Color(0xFFBA1A1A)
+val OnErrorLight = Color(0xFFFFFFFF)
+val ErrorContainerLight = Color(0xFFFFDAD6)
+val OnErrorContainerLight = Color(0xFF93000A)
+val SurfaceLight = Color(0xFFF4F6F0)
+val OnSurfaceLight = Color(0xFF161A13)
+val SurfaceVariantLight = Color(0xFFE3E8DA)
+val OnSurfaceVariantLight = Color(0xFF55604C)
+val OutlineLight = Color(0xFFB9C2B0)
+val OutlineVariantLight = Color(0xFFD3D9C6)
+val SurfaceDimLight = Color(0xFFDDE1D2)
+val SurfaceBrightLight = Color(0xFFF4F6F0)
+val SurfaceContainerLowestLight = Color(0xFFFFFFFF)
+val SurfaceContainerLowLight = Color(0xFFFBFCF7)
+val SurfaceContainerLight = Color(0xFFF0F2E9)
+val SurfaceContainerHighLight = Color(0xFFE7EBE0)
+val SurfaceContainerHighestLight = Color(0xFFDFE3D3)
+val InverseSurfaceLight = Color(0xFF2B2D33)
+val InverseOnSurfaceLight = Color(0xFFF0F1E9)
