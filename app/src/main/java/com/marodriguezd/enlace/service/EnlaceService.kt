@@ -86,6 +86,7 @@ class EnlaceService : Service() {
             installAllowedDirs = {
                 listOfNotNull(cacheDir?.absolutePath, "/data/local/tmp/enlace")
             },
+            screenGateway = com.marodriguezd.enlace.accessibility.AccessibilityGateway(),
         )
         val orders = Executors.newSingleThreadScheduledExecutor()
         orderExecutor = orders
@@ -119,6 +120,44 @@ class EnlaceService : Service() {
             },
             onUpload = { session, frame ->
                 orders.execute { handleUpload(session, frame, uploadManager, history) }
+            },
+            onDownload = { session, frame ->
+                orders.execute {
+                    val downloadId = frame.optString("downloadId")
+                    val store = executor.downloads
+                    val count = store.chunkCount(downloadId)
+                    if (count == null) {
+                        session.send(
+                            org.json.JSONObject()
+                                .put("type", "download_finish")
+                                .put("downloadId", downloadId)
+                                .put("ok", false)
+                                .put("detail", "descarga desconocida o ya enviada")
+                                .toString(),
+                        )
+                    } else {
+                        for (seq in 0 until count) {
+                            val data = store.chunkBase64(downloadId, seq) ?: break
+                            session.send(
+                                org.json.JSONObject()
+                                    .put("type", "download_chunk")
+                                    .put("downloadId", downloadId)
+                                    .put("seq", seq)
+                                    .put("data", data)
+                                    .toString(),
+                            )
+                        }
+                        store.remove(downloadId)
+                        session.send(
+                            org.json.JSONObject()
+                                .put("type", "download_finish")
+                                .put("downloadId", downloadId)
+                                .put("ok", true)
+                                .toString(),
+                        )
+                        EnlaceState.appendLog("Descarga enviada a ${session.counterpart}: $downloadId")
+                    }
+                }
             },
         )
         listener = activeListener

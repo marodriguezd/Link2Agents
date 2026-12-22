@@ -15,6 +15,8 @@ class Executor(
     private val shizukuReady: () -> Boolean,
     private val launchComponentResolver: (String) -> String?,
     private val installAllowedDirs: () -> List<String>,
+    private val screenGateway: ScreenGateway = UnavailableScreenGateway,
+    val downloads: DownloadStore = DownloadStore(),
 ) {
 
     fun execute(order: Order, counterpart: String): OrderResult {
@@ -41,6 +43,16 @@ class Executor(
         if (order.op !in KNOWN_OPS) {
             return OrderResult(order.id, false, "operación fuera de la lista cerrada: ${order.op}")
         }
+        if (order.op in SCREEN_OPS) {
+            if (!screenGateway.isReady()) {
+                return OrderResult(
+                    order.id,
+                    false,
+                    "servicio de accesibilidad no activo (se concede en Ajustes del sistema)",
+                )
+            }
+            return dispatchScreen(order)
+        }
         if (!shizukuReady()) {
             return OrderResult(order.id, false, "Shizuku no está vivo o no concedido")
         }
@@ -54,6 +66,94 @@ class Executor(
             else -> OrderResult(order.id, false, "operación no implementada: ${order.op}")
         }
     }
+
+    private fun dispatchScreen(order: Order): OrderResult = when (order.op) {
+        OP_SCREEN_TREE -> {
+            val tree = screenGateway.tree()
+                ?: return OrderResult(order.id, false, "sin ventana activa que leer")
+            OrderResult(
+                order.id,
+                true,
+                "árbol de pantalla",
+                ScreenTreeFormat.format(tree).take(MAX_TREE_CHARS),
+            )
+        }
+        OP_TAP -> {
+            val x = coordinate(order, "x") ?: return invalid(order, "x")
+            val y = coordinate(order, "y") ?: return invalid(order, "y")
+            if (screenGateway.tap(x, y)) {
+                OrderResult(order.id, true, "toque en ($x,$y)")
+            } else {
+                OrderResult(order.id, false, "el gesto de toque no se completó")
+            }
+        }
+        OP_SWIPE -> {
+            val x1 = coordinate(order, "x1") ?: return invalid(order, "x1")
+            val y1 = coordinate(order, "y1") ?: return invalid(order, "y1")
+            val x2 = coordinate(order, "x2") ?: return invalid(order, "x2")
+            val y2 = coordinate(order, "y2") ?: return invalid(order, "y2")
+            val duration = order.args["durationMs"]?.toLongOrNull() ?: 300L
+            if (duration !in 50..5_000) {
+                return OrderResult(order.id, false, "durationMs fuera de rango (50–5000): $duration")
+            }
+            if (screenGateway.swipe(x1, y1, x2, y2, duration)) {
+                OrderResult(order.id, true, "deslizamiento ($x1,$y1)→($x2,$y2)")
+            } else {
+                OrderResult(order.id, false, "el deslizamiento no se completó")
+            }
+        }
+        OP_TYPE_TEXT -> {
+            val text = order.args["text"].orEmpty()
+            if (text.isBlank() || text.length > MAX_TYPE_CHARS) {
+                return OrderResult(order.id, false, "texto vacío o demasiado largo (máx $MAX_TYPE_CHARS)")
+            }
+            when (screenGateway.typeText(text)) {
+                TypeOutcome.Done -> OrderResult(order.id, true, "texto introducido")
+                TypeOutcome.NoFocus -> OrderResult(order.id, false, "no hay campo de texto con el foco")
+                TypeOutcome.PasswordField -> OrderResult(
+                    order.id,
+                    false,
+                    "raíl de texto: campo de contraseña — nunca se teclean contraseñas, códigos ni datos de pago",
+                )
+            }
+        }
+        OP_PRESS_KEY -> {
+            val key = order.args["key"]?.trim().orEmpty()
+            if (key !in ScreenGateway.KEYS) {
+                return OrderResult(order.id, false, "tecla fuera de la lista: $key (hay: ${ScreenGateway.KEYS.joinToString()})")
+            }
+            if (screenGateway.pressKey(key)) {
+                OrderResult(order.id, true, "tecla $key")
+            } else {
+                OrderResult(order.id, false, "la tecla $key no se pudo ejecutar")
+            }
+        }
+        OP_SCREENSHOT -> {
+            val bytes = screenGateway.screenshotJpeg()
+                ?: return OrderResult(order.id, false, "captura no disponible en este dispositivo")
+            val meta = downloads.put(order.id, bytes)
+            OrderResult(
+                order.id,
+                true,
+                "captura lista: pide download_start con el downloadId",
+                org.json.JSONObject()
+                    .put("downloadId", order.id)
+                    .put("sizeBytes", meta.sizeBytes)
+                    .put("sha256", meta.sha256)
+                    .put("chunkCount", meta.chunkCount)
+                    .toString(),
+            )
+        }
+        else -> OrderResult(order.id, false, "operación de pantalla no implementada: ${order.op}")
+    }
+
+    private fun coordinate(order: Order, name: String): Int? {
+        val value = order.args[name]?.toIntOrNull() ?: return null
+        return if (value in 0..MAX_COORDINATE) value else null
+    }
+
+    private fun invalid(order: Order, name: String): OrderResult =
+        OrderResult(order.id, false, "coordenada no válida: $name=${order.args[name]}")
 
     private fun launchApp(order: Order): OrderResult {
         val pkg = order.args["package"]?.trim().orEmpty()
@@ -149,11 +249,26 @@ class Executor(
         const val OP_UNINSTALL = "uninstall"
         const val OP_INSTALL_FROM_PATH = "install_from_path"
         const val OP_SHELL = "shell"
+        const val OP_SCREEN_TREE = "screen_tree"
+        const val OP_TAP = "tap"
+        const val OP_SWIPE = "swipe"
+        const val OP_TYPE_TEXT = "type_text"
+        const val OP_PRESS_KEY = "press_key"
+        const val OP_SCREENSHOT = "screenshot"
+
+        /** Screen operations: gated on the accessibility service, not Shizuku. */
+        val SCREEN_OPS = setOf(
+            OP_SCREEN_TREE, OP_TAP, OP_SWIPE, OP_TYPE_TEXT, OP_PRESS_KEY, OP_SCREENSHOT,
+        )
 
         val KNOWN_OPS = setOf(
             OP_LAUNCH_APP, OP_GRANT_PERMISSION, OP_REVOKE_PERMISSION,
             OP_UNINSTALL, OP_INSTALL_FROM_PATH, OP_SHELL,
-        )
+        ) + SCREEN_OPS
+
+        const val MAX_COORDINATE = 20_000
+        const val MAX_TYPE_CHARS = 500
+        const val MAX_TREE_CHARS = 55_000
 
         private val PACKAGE_REGEX = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")
         private val PERMISSION_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")

@@ -26,6 +26,7 @@ class EnlaceListener(
     private val onPresenceRequest: (Session) -> Unit,
     private val onOrder: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onUpload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
+    private val onDownload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
 ) {
 
     class Session internal constructor(val conn: MiniWsServer.Connection) {
@@ -134,6 +135,8 @@ class EnlaceListener(
                 // F2 piece 2: APK uploads in chunks (UploadManager).
                 "upload_start", "upload_chunk", "upload_finish" ->
                     frame?.let { onUpload(session, it) }
+                // F2 piece 3: downloads (screenshot images) are pulled.
+                "download_start" -> frame?.let { onDownload(session, it) }
                 else -> onEvent(
                     "Mensaje de ${session.counterpart}: ${text.take(120)}",
                 )
