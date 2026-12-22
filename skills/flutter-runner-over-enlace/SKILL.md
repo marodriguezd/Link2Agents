@@ -103,6 +103,19 @@ Status: this pattern is being implemented by its first consumer
 this skill will absorb its measured results as they land. The
 tunnel and trampoline it stands on are already proven.
 
+## How this skill improves (SkillOpt)
+
+Every entry in this skill was bought by a **verified failure**
+on a real device: something was done wrong or the hard way, the
+failure was measured, and the version that does not fail
+replaced it. That is the only way material enters — what merely
+works is not recorded, except where it can fail, and
+unverified reports wait outside until they land verified. If
+you run this leg and something fails or costs more than it
+should, that failure is the next entry: verify it, distill the
+version that does not fail, and update this file (the copies
+follow).
+
 ## This skill is the canonical source
 
 This file is the source of truth for the runner-leg material.
