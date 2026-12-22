@@ -46,7 +46,7 @@ class BridgeManagerTest {
 
     private fun manager(
         resolver: VmServiceResolver = VmServiceResolver {
-            VmServiceResolver.Result.Found(4321)
+            VmServiceResolver.Result.Found("127.0.0.1", 4321)
         },
         endpoint: FakeEndpoint = FakeEndpoint(),
         shizuku: Boolean = true,
@@ -57,7 +57,7 @@ class BridgeManagerTest {
             history = history,
             shizukuReady = { shizuku },
             resolver = resolver,
-            connector = BridgeManager.BridgeConnector { endpoint },
+            connector = BridgeManager.BridgeConnector { _, _ -> endpoint },
             nowMs = { now },
         )
         return Triple(manager, history, sent)
@@ -207,11 +207,11 @@ class BridgeManagerTest {
                 else -> ShellResult(1, "", "")
             }
         }
-        val found = ShellVmServiceResolver(runner) { it == 4321 }
+        val found = ShellVmServiceResolver(runner) { _, port -> port == 4321 }
             .resolve("com.marodriguezd.mountain")
-        assertEquals(VmServiceResolver.Result.Found(4321), found)
+        assertEquals(VmServiceResolver.Result.Found("127.0.0.1", 4321), found)
 
-        val unverified = ShellVmServiceResolver(runner) { false }
+        val unverified = ShellVmServiceResolver(runner) { _, _ -> false }
             .resolve("com.marodriguezd.mountain")
         assertTrue(unverified is VmServiceResolver.Result.Rejected)
 
@@ -220,7 +220,7 @@ class BridgeManagerTest {
                 ShellResult(1, "", "")
         }
         assertTrue(
-            ShellVmServiceResolver(noProcess) { true }
+            ShellVmServiceResolver(noProcess) { _, _ -> true }
                 .resolve("com.marodriguezd.mountain") is VmServiceResolver.Result.Rejected,
         )
     }
@@ -245,17 +245,33 @@ class BridgeManagerTest {
                 else -> ShellResult(1, "", "")
             }
         }
-        val found = ShellVmServiceResolver(runner) { it == 4321 }
+        val found = ShellVmServiceResolver(runner) { _, port -> port == 4321 }
             .resolve("com.marodriguezd.pruebavm")
-        assertEquals(VmServiceResolver.Result.Found(4321), found)
+        assertEquals(VmServiceResolver.Result.Found("127.0.0.1", 4321), found)
 
         // Anunciado pero la sonda no lo reconoce: rechazo con el dato.
-        val unprobed = ShellVmServiceResolver(runner) { false }
+        val unprobed = ShellVmServiceResolver(
+            runner,
+            announceProbeAttempts = 1,
+            announceProbeDelayMs = 0,
+        ) { _, _ -> false }
             .resolve("com.marodriguezd.pruebavm")
         assertTrue(unprobed is VmServiceResolver.Result.Rejected)
         assertTrue(
             (unprobed as VmServiceResolver.Result.Rejected).reason.contains("anuncia"),
         )
+
+        // El anuncio puede preceder al socket que acepta: la sonda
+        // reintenta y el tercer intento ya encuentra el servicio.
+        var calls = 0
+        val late = ShellVmServiceResolver(
+            runner,
+            announceProbeAttempts = 4,
+            announceProbeDelayMs = 0,
+        ) { _, _ -> ++calls >= 3 }
+            .resolve("com.marodriguezd.pruebavm")
+        assertEquals(VmServiceResolver.Result.Found("127.0.0.1", 4321), late)
+        assertEquals(3, calls)
 
         // Sin anuncio tampoco: el detalle cuenta lo que ss mostró.
         val silentRunner = object : ShellRunner {
@@ -266,7 +282,7 @@ class BridgeManagerTest {
                 else -> ShellResult(1, "", "")
             }
         }
-        val rejected = ShellVmServiceResolver(silentRunner) { true }
+        val rejected = ShellVmServiceResolver(silentRunner) { _, _ -> true }
             .resolve("com.marodriguezd.pruebavm")
         assertTrue(rejected is VmServiceResolver.Result.Rejected)
         assertTrue(
@@ -283,12 +299,12 @@ class BridgeManagerTest {
             tcp 0 0 [::1]:4321 [::]:* LISTEN 0 12346 777/app users:(("app",pid=777,fd=3))
         """.trimIndent()
         assertEquals(
-            listOf(4321),
+            listOf("::1" to 4321),
             ShellVmServiceResolver.parseLoopbackListeners(ss6, setOf(777)),
         )
         assertEquals(
-            4321,
-            ShellVmServiceResolver.parseAnnouncedPort(
+            "::1" to 4321,
+            ShellVmServiceResolver.parseAnnouncedEndpoint(
                 "I flutter : The Dart VM service is listening on http://[::1]:4321/t0k3n=/",
             ),
         )
