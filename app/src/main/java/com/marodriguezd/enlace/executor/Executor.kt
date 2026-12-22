@@ -127,7 +127,7 @@ class Executor(
 
     private fun checkUninstall(order: Order): String? {
         val pkg = order.args["package"]?.trim().orEmpty()
-        if (pkg == OWN_PACKAGE) return "Enlace no se desinstala a sí mismo por el canal"
+        if (pkg == OWN_PACKAGE) return "Link2Agents no se desinstala a sí mismo por el canal"
         if (!isFleetPackage(pkg)) return "desinstalar: solo paquetes de la flota ($pkg)"
         return null
     }
