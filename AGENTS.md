@@ -203,6 +203,16 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   puntos de control de cada eslabón; la pasada agrupada se conduce por este
   canal y ADB/túnel queda de reserva.
 
+**F4 hecha el 22 dic 2026:** el cliente de presencia corre como
+servicio systemd supervisado (`server/enlace-client.service`, lo
+instala `server/install.sh`, `Restart=always`, verificado activo y
+reintentando con la autenticación del proxy aceptada). Lección de
+plataforma cazada aquí: la credencial del proxy de sesión
+(`HTTPS_PROXY`) es de vida corta (407 en procesos longevos); la
+estable para el proxy de la tailnet (3130) es la credencial larga de
+los `gradle.properties` — `install.sh` la toma de
+`~/.gradle-enlace/gradle.properties`.
+
 ## 5. Stack fijado
 
 | Capa | Valor | Dónde |

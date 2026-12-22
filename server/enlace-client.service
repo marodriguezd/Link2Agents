@@ -1,0 +1,15 @@
+[Unit]
+Description=Enlace client (F4) — el extremo de Astel del canal: presencia y viveza del A059
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hatch/workspace/Enlace/server
+EnvironmentFile=-/home/hatch/.local/share/enlace-server/enlace-server.env
+ExecStart=/home/hatch/workspace/Enlace/server/.venv/bin/python -m enlace_server.client
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

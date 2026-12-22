@@ -23,6 +23,17 @@ enlace_server.client`. Probado contra un oyente falso equivalente
 (`tests/test_client.py`); la app se prueba en su lado con el mismo
 protocolo en loopback.
 
+**F4 (22 dic 2026): el cliente de presencia corre como servicio
+systemd** (`enlace-client.service`, instalado por el mismo
+`install.sh`, `Restart=always`): el canal queda levantado sin
+arranque manual y su traza vive en el journal. Su configuración va
+en el fichero de entorno del directorio de estado (0600), incluida la
+salida por proxy — con una lección de plataforma: la credencial del
+proxy de sesión (`HTTPS_PROXY`) es de vida corta y un proceso longevo
+recibe 407; la que el proxy de la tailnet acepta de forma estable es
+la credencial larga de esta VM (la de los `gradle.properties`, puerto
+3130), y `install.sh` la toma de ahí.
+
 Y **la sesión de operaciones** (`enlace_server/device.py`, pieza 5 de
 F2): `DeviceSession` abre su propia conexión autenticada y ofrece
 órdenes de la lista cerrada, subida de APKs verificada, instalación
