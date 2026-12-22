@@ -37,7 +37,7 @@ chocan, manda el raíl y se anota aquí.
   producto: **permisos** (Enlace vive de privilegios: Shizuku,
   accesibilidad, exenciones) y **ANR** (un servicio en primer plano
   que debe no morir ni colgarse).
-- **El lado Python es el extremo de Astel** (3 de 10): uv es el
+- **El lado Python es el extremo del agente** (3 de 10): uv es el
   estándar de la flota para Python; testing-patterns sostiene la
   batería pytest contra apps falsas; resilience es, literalmente, el
   diseño del cliente (backoff, reconexión, degradación amable).

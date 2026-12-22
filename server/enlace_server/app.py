@@ -1,4 +1,4 @@
-"""Servidor WebSocket de Enlace (F1): extremo del canal en el lado de Astel.
+"""Servidor WebSocket de Enlace (F1): extremo del canal en el lado del agente.
 
 Implementa docs/PROTOCOL.md:
 - Primer frame de cada conexión: autenticación con el token de
@@ -12,7 +12,7 @@ Implementa docs/PROTOCOL.md:
   dispositivo se presume caído y queda registrado; al volver un latido,
   consta la recuperación.
 
-Escucha solo donde se le diga (ENLACE_BIND): por decisión de Miguel el
+Escucha solo donde se le diga (ENLACE_BIND): por diseño el
 único transporte es Tailscale, sin superficie pública.
 """
 

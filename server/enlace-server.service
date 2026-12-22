@@ -1,5 +1,5 @@
 [Unit]
-Description=Enlace WebSocket server (F1) — extremo del canal en el lado de Astel
+Description=Enlace WebSocket server (F1) — extremo del canal en el lado del agente
 After=network.target
 Wants=network.target
 

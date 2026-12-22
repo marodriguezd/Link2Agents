@@ -1,4 +1,4 @@
-"""Operaciones de Enlace desde Astel (F2, pieza 5): la sesión de órdenes.
+"""Operaciones de Enlace desdel agente (F2, pieza 5): la sesión de órdenes.
 
 `DeviceSession` abre su propia conexión autenticada con la app (la
 app admite varias sesiones por contraparte) y ofrece la superficie de
@@ -332,7 +332,7 @@ class DeviceSession:
 async def run_ops(ops: list[dict]) -> list[dict]:
     config = ClientConfig.from_env()
     if not config.host:
-        raise SystemExit("falta ENLACE_DEVICE_HOST (dirección Tailscale del A059)")
+        raise SystemExit("falta ENLACE_DEVICE_HOST (dirección Tailscale del teléfono)")
     token = load_token(config.token_file)
     results: list[dict] = []
     async with DeviceSession(config, token) as device:

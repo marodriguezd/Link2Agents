@@ -63,7 +63,7 @@ class PresenceProbe(private val context: Context) {
     }.getOrNull()
 
     /**
-     * F1 presence detection only: is a Shizuku app installed? Miguel's fork
+     * F1 presence detection only: is a Shizuku app installed? the Shizuku build in use
      * keeps Shizuku alive across reboots; binding to it is F2 work.
      */
     private fun shizukuPackage(): String? {

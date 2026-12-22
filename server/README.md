@@ -10,7 +10,7 @@
 > protocolo y la base del cliente (registro de presencia y
 > `SilenceTracker` se reutilizan tal cual).
 
-En este paquete vive también **el cliente de Astel**
+En este paquete vive también **el cliente del agente**
 (`enlace_server/client.py`, el extremo vigente tras la inversión):
 marca al oyente de la app en el A059 con backoff exponencial (5 s →
 60 s), se autentica con el token de su contraparte

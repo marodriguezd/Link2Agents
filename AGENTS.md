@@ -21,7 +21,7 @@
 App Android nativa (Kotlin + Jetpack Compose) que vive en el A059 y
 **aloja el endpoint del canal en el propio teléfono** (oyente WebSocket
 que escucha solo en su dirección Tailscale; inversión decidida por
-Miguel el 22 dic 2026, ver §6): la VM de Astel — cuyo Tailscale es de
+Miguel el 22 dic 2026, ver §6): la VM del agente — cuyo Tailscale es de
 solo salida — marca hacia el móvil como conexión saliente, y a partir
 de F2 la app ejecuta dentro del móvil con Shizuku las operaciones de
 las pasadas de dispositivo. Sustituye al frágil puente ADB inalámbrico;
@@ -81,7 +81,7 @@ de la piel TS) → `testDebugUnitTest` → `lintDebug` (avisos =
 errores) → `assembleDebug`. Local y CI corren exactamente este
 script.
 
-**En la VM de Astel** el Gradle compartido (`~/.gradle`) se bloquea entre
+**En la VM del agente** el Gradle compartido (`~/.gradle`) se bloquea entre
 chats (lock del journal retenido por daemons ajenos): este proyecto usa su
 propio home aislado con `GRADLE_CMD=~/workspace/gradle-ns-enlace.sh`
 (`GRADLE_USER_HOME=~/.gradle-enlace`, truststore propio
@@ -134,7 +134,7 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   presencia y stay alive se espejan (detalle en `docs/PROTOCOL.md`).
   El servidor Python queda como **implementación de referencia**
   probada y posible anfitrión futuro si la plataforma acepta
-  entrantes; el extremo de Astel pasa a ser un cliente Python que
+  entrantes; el extremo del agente pasa a ser un cliente Python que
   reutiliza su registro de presencia y su lógica de viveza.
   **Oyente implementado el 22 dic 2026** (la pieza siguiente de F1):
   `EnlaceListener` + `MiniWsServer` viven en el servicio en primer
@@ -144,7 +144,7 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   (`CounterpartStore`/`CounterpartAuth`: crear, copiar, revocar);
   presencia cada 30 s a las sesiones autenticadas y respuesta a
   `presence_request`; stay alive espejado sobre el silencio entrante.
-  El cliente de Astel está en `server/enlace_server/client.py`
+  El cliente del agente está en `server/enlace_server/client.py`
   (marca con backoff, ack por presencia, registro consultable,
   `SilenceTracker` reutilizada). **Sin librería WebSocket en la app:**
   Java-WebSocket 1.6.0 (última estable) trae el CVE-2026-90584 sin
@@ -292,7 +292,7 @@ PROVENANCE.md.
   2026 10:40: «¿Y no se podría entonces que sea mi propio móvil?»):
   precisión de la anterior — el «backend» del canal es el dispositivo
   servido, que sí es un nodo Tailscale completo y acepta entrantes;
-  Astel se conecta saliendo, que es lo que su VM sí puede hacer. Sin
+  El agente se conecta saliendo, que es lo que su VM sí puede hacer. Sin
   portátil ni máquinas de escritorio de por medio. El servidor Python
   de la VM queda como referencia y anfitrión futuro posible. No
   reabrir la dirección del canal sin orden suya.

@@ -5,7 +5,7 @@ import java.security.SecureRandom
 
 /**
  * Per-counterpart token logic (Buddy's tailnet pattern): each counterpart
- * of the channel (e.g. «VM de Astel») has its own token, revocable
+ * of the channel (e.g. «VM del agente») has its own token, revocable
  * separately from the app. Pure logic, unit-tested; the encrypted
  * storage lives in CounterpartStore.
  */

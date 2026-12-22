@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit
  * Tailscale address (the inverted channel, docs/PROTOCOL.md) and pushes
  * a presence frame every [PRESENCE_SECONDS] s to authenticated
  * counterparts. Stopping this service (or revoking Shizuku, in F2) is
- * Miguel's kill switch: it cuts everything.
+ * The owner's kill switch: it cuts everything.
  */
 class EnlaceService : Service() {
 

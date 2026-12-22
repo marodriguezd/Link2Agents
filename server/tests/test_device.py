@@ -150,7 +150,7 @@ class FakeApp:
     async def _presence(self, ws) -> None:
         while True:
             await ws.send(json.dumps(
-                {"type": "presence", "device": "Fake A059", "batteryPct": 99, "ts": 1}
+                {"type": "presence", "device": "Fake Phone", "batteryPct": 99, "ts": 1}
             ))
             await asyncio.sleep(30)
 

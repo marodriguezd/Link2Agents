@@ -162,7 +162,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
         Text("Enlace", style = MaterialTheme.typography.headlineMedium)
         Text(
             "El endpoint del canal vive en este teléfono: Enlace escucha " +
-                "solo en su dirección Tailscale y Astel se conecta desde su " +
+                "solo en su dirección Tailscale y El agente se conecta desde su " +
                 "VM. El ejecutor (Shizuku y accesibilidad) opera por el " +
                 "canal — instalar, lanzar, permisos, shell y pantalla — y " +
                 "todo queda en el historial visible.",
@@ -259,7 +259,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (counterparts.isEmpty()) {
-                    Text("Todavía no hay contrapartes: crea la de Astel para abrir el canal.")
+                    Text("Todavía no hay contrapartes: crea la de tu agente para abrir el canal.")
                 }
                 counterparts.forEach { name ->
                     Row(
@@ -290,7 +290,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    label = { Text("Nombre de la nueva contraparte (p. ej. VM de Astel)") },
+                    label = { Text("Nombre de la nueva contraparte (p. ej. VM del agente)") },
                     singleLine = true,
                     shape = EnlaceSquircleSmall,
                     modifier = Modifier.fillMaxWidth(),
@@ -311,7 +311,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                     Text("Crear contraparte")
                 }
                 justCreated?.let { (name, token) ->
-                    Text("Token de «$name» (cópialo al extremo de Astel):")
+                    Text("Token de «$name» (cópialo al extremo de tu agente):")
                     Text(token, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
@@ -392,7 +392,7 @@ internal fun HistorialCard(
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Historial de operaciones", style = MaterialTheme.typography.titleMedium)
             if (history.isEmpty()) {
-                Text("Sin operaciones todavía: aquí quedará todo lo que Astel haga en el móvil.")
+                Text("Sin operaciones todavía: aquí quedará todo lo que el agente haga en el móvil.")
             } else {
                 history.asReversed().take(30).forEach { entry ->
                     Text(

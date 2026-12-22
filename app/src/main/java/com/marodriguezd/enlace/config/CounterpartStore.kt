@@ -17,7 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
  * Android Keystore key (AES-256/GCM) — the same scheme the F1 pairing
  * token used, generalised to named, separately revocable counterparts
  * (docs/PROTOCOL.md). Tokens never appear in code, the repo, or logs;
- * Miguel manages them from the app's counterpart screen.
+ * The owner manages them from the app's counterpart screen.
  */
 class CounterpartStore(context: Context) {
 
