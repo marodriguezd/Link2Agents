@@ -161,6 +161,12 @@ desconocida = `ok:false`):
 | `uninstall` | `package` | Solo flota, y **nunca** `com.marodriguezd.enlace` |
 | `install_from_path` | `path` | Solo rutas bajo los directorios permitidos (caché de la app, `/data/local/tmp/enlace`) y ficheros `.apk` |
 | `shell` | `command` | Solo comandos **con nombre** del catálogo (sin texto libre): `device_info`, `fleet_packages`, `battery`, `storage` |
+| `screen_tree` | — | Árbol de la ventana activa por accesibilidad (tope 400 nodos); el texto de un campo de contraseña **nunca** sale del teléfono (sale `•••`) |
+| `tap` | `x`, `y` | Coordenadas validadas (0–20000); gesto por accesibilidad |
+| `swipe` | `x1`, `y1`, `x2`, `y2`, `durationMs` | Duración 50–5000 ms |
+| `type_text` | `text` | Al campo con el foco; **rechazado si el campo es de contraseña** (raíl de texto de Buddy, mecanizado en el ejecutor y en la pasarela); máx 500 caracteres |
+| `press_key` | `key` | Lista cerrada: `back`, `home`, `recents` |
+| `screenshot` | — | JPEG por accesibilidad (API 30+); el resultado trae `downloadId`, tamaño, SHA-256 y nº de trozos, y la imagen se **descarga** (abajo) |
 
 Toda orden exige Shizuku vivo y concedido (salvo `ping`); sin él, el
 resultado es `ok:false` con el motivo. La ejecución pasa por comandos
@@ -198,6 +204,22 @@ devuelve su `path`, listo para la orden de instalación. Nombre
 saneado (solo basename `.apk`), tope de 200 MB, secuencia estricta;
 un error aborta la subida y borra el parcial. La subida completada
 queda registrada en el historial visible como `upload_apk`.
+
+## Descargas (pieza 3 de F2)
+
+El espejo de la subida, para las capturas: tras el resultado de
+`screenshot`, el cliente pide la imagen y la app la sirve en trozos:
+
+```json
+{"type":"download_start","downloadId":"<el del resultado>"}
+{"type":"download_chunk","downloadId":"…","seq":0,"data":"<base64, 24 KiB en crudo>"}
+{"type":"download_finish","downloadId":"…","ok":true}
+```
+
+Cada descarga es de un solo uso (se borra al servirse) y el cliente
+verifica el SHA-256 contra el que traía el resultado de la orden.
+Las operaciones de pantalla exigen el **servicio de accesibilidad**
+activo (lo concede Miguel en Ajustes; no depende de Shizuku).
 
 ## Parada
 

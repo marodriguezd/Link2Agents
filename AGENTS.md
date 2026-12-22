@@ -178,6 +178,14 @@ arranque (22 dic 2026): guantelete verde completo, APK debug de ~13 MB.
   verificación de tamaño y SHA-256 (`UploadManager`); solo un fichero
   verificado entra en la bandeja instalable y la subida queda en el
   historial (protocolo en `docs/PROTOCOL.md`). 50 tests en verde.
+  **Pieza 3 hecha el 22 dic 2026:** servicio de accesibilidad propio
+  (árbol, gestos, captura) tras la interfaz `ScreenGateway`;
+  operaciones `screen_tree`, `tap`, `swipe`, `type_text`, `press_key`
+  y `screenshot` en la lista cerrada, con el raíl de texto mecanizado
+  dos veces (el ejecutor y la pasarela se niegan ante un campo de
+  contraseña, y el árbol jamás incluye el contenido de uno) y las
+  capturas servidas por descarga en trozos con SHA-256
+  (`DownloadStore`). 57 tests en verde.
 - **F3 — Integración con el protocolo de pasadas:** la app reporta los
   puntos de control de cada eslabón; la pasada agrupada se conduce por este
   canal y ADB/túnel queda de reserva.

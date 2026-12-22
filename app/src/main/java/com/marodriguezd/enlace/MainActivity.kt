@@ -59,6 +59,9 @@ class MainActivity : ComponentActivity() {
     /** Refreshed on resume and when Shizuku answers a permission request. */
     private var shizukuReady by mutableStateOf(false)
 
+    /** Refreshed on resume: accessibility is enabled in system settings. */
+    private var accessibilityReady by mutableStateOf(false)
+
     private val shizukuPermissionListener =
         rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ ->
             shizukuReady = com.marodriguezd.enlace.config.ShizukuGate.isReady()
@@ -77,7 +80,11 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             EnlaceTheme {
-                MainScreen(batteryExempt = batteryExempt, shizukuReady = shizukuReady)
+                MainScreen(
+                    batteryExempt = batteryExempt,
+                    shizukuReady = shizukuReady,
+                    accessibilityReady = accessibilityReady,
+                )
             }
         }
     }
@@ -86,6 +93,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         batteryExempt = BatteryExemption.isExempt(this)
         shizukuReady = com.marodriguezd.enlace.config.ShizukuGate.isReady()
+        accessibilityReady =
+            com.marodriguezd.enlace.accessibility.EnlaceAccessibilityService.instance != null
     }
 
     override fun onDestroy() {
@@ -104,7 +113,7 @@ private fun formatTime(epochMs: Long): String =
     }
 
 @Composable
-private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean) {
+private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibilityReady: Boolean) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val config = remember { EnlaceConfig(context) }
@@ -190,6 +199,21 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean) {
                         },
                     ) {
                         Text("Conceder Shizuku a Enlace")
+                    }
+                }
+                if (accessibilityReady) {
+                    Text("Accesibilidad: activa (segunda vía de pantalla disponible)")
+                } else {
+                    Text(
+                        "Accesibilidad: sin activar — la pantalla no se puede ver ni tocar por el canal.",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        },
+                    ) {
+                        Text("Activar el servicio de accesibilidad de Enlace")
                     }
                 }
                 Text("App en primer plano: ${snapshot.foregroundApp ?: "sin permiso de acceso de uso"}")

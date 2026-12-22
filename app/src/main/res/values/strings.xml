@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Enlace</string>
+    <string name="accessibility_description">Permite a Enlace ver y tocar la pantalla cuando Astel trabaja en el móvil a través del canal: leer el árbol de la pantalla, hacer gestos y capturas. Sin este servicio, Enlace solo puede operar por Shizuku.</string>
 </resources>
