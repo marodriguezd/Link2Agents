@@ -52,6 +52,7 @@ class FakeApp:
         # Queue semantics (P2 mirror): commands by id, an execution
         # log (one entry per real execution — dedupe keeps it at 1)
         # and a mini history with seq for sync_history.
+        self.page_size: int | None = None  # history_sync paging (app, 23 dic 2026)
         self.commands: dict[str, dict] = {}
         self.executions: list[str] = []
         self.history: list[dict] = []
@@ -112,13 +113,14 @@ class FakeApp:
                     await self._batch_status(ws, frame)
                 elif kind == "sync_history":
                     since = int(frame.get("sinceSeq", 0))
-                    await ws.send(json.dumps(
-                        {
-                            "type": "history_sync",
-                            "entries": [e for e in self.history if e["seq"] > since],
-                            "lastSeq": self._seq,
-                        }
-                    ))
+                    entries = [e for e in self.history if e["seq"] > since]
+                    page = {"type": "history_sync", "entries": entries, "lastSeq": self._seq}
+                    if self.page_size is not None:
+                        slice_ = entries[: self.page_size]
+                        page["entries"] = slice_
+                        page["more"] = len(entries) > len(slice_)
+                        page["nextSince"] = slice_[-1]["seq"] if slice_ else since
+                    await ws.send(json.dumps(page))
                 elif kind == "upload_start":
                     uploads[frame["uploadId"]] = {
                         "name": frame["fileName"],
@@ -545,5 +547,22 @@ def test_sync_history_collects_what_was_missed():
             assert sync["lastSeq"] == seqs[-1]
             empty = await device.sync_history(sync["lastSeq"])
             assert empty["entries"] == []
+
+    run_with_app(app, scenario)
+
+
+def test_sync_history_follows_pages():
+    """La app pagina history_sync; el cliente junta las páginas (23 dic 2026)."""
+    app = FakeApp()
+    app.page_size = 2
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            for i in range(3):
+                await device.order("ping", cmd=f"page-{i}")
+            sync = await device.sync_history(0)
+            seqs = [e["seq"] for e in sync["entries"]]
+            assert len(seqs) >= 5 and seqs == sorted(seqs)
+            assert sync["lastSeq"] == seqs[-1]
 
     run_with_app(app, scenario)

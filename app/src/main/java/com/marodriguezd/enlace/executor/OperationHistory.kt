@@ -108,3 +108,31 @@ fun historyEntryLabel(entry: OperationHistory.Entry): String = when {
     entry.ok -> "OK"
     else -> "RECHAZADA"
 }
+
+/**
+ * One page of a `history_sync` answer (23 Dec 2026): the full ledger
+ * (up to [OperationHistory.MAX_ENTRIES] entries) in a single frame
+ * outgrew the channel's frame limits and the sync silently failed
+ * («sin history_sync de la app», twice in real use). The answer is
+ * paged at [PAGE_SIZE]; the client follows `nextSince` while
+ * `more` is true. Pure; unit-tested.
+ */
+object HistoryPager {
+
+    const val PAGE_SIZE = 100
+
+    data class Page(
+        val entries: List<OperationHistory.Entry>,
+        val more: Boolean,
+        val nextSince: Long,
+    )
+
+    fun page(entries: List<OperationHistory.Entry>, requestedSince: Long): Page {
+        val slice = entries.take(PAGE_SIZE)
+        return Page(
+            entries = slice,
+            more = entries.size > slice.size,
+            nextSince = slice.lastOrNull()?.seq ?: requestedSince,
+        )
+    }
+}

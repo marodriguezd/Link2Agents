@@ -215,7 +215,15 @@ sostiene la ejecución.
   creciente. `{"type":"sync_history","sinceSeq":<n>}` →
   `{"type":"history_sync","entries":[…],"lastSeq":<m>}` con los
   asientos posteriores a `n`: tras reconectar, el cliente recoge
-  exactamente lo que se perdió.
+  exactamente lo que se perdió. La respuesta va **paginada**
+  (23 dic 2026: el historial entero en una trama reventaba los
+  límites del canal y la sincronización fallaba en silencio):
+  máximo 100 asientos por respuesta, con `"more":true` y
+  `"nextSince":<seq del último asiento enviado>` mientras queden
+  más; el cliente repite la petición con ese `sinceSeq` hasta
+  `more:false`. Un cliente antiguo que ignora los campos nuevos
+  recibe la primera página, como antes recibía el conjunto
+  entero cuando cabía.
 - La presencia incluye `queueDepth`: cuántos comandos aguardan en
   la cola (aceptados sin asiento final).
 

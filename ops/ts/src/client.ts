@@ -82,6 +82,11 @@ export interface BatchStatusFrame {
 export interface HistorySyncFrame {
   type: "history_sync";
   entries: Array<Record<string, unknown>>;
+  lastSeq?: number;
+  /** Paginación (app, 23 dic 2026): quedan páginas por pedir. */
+  more?: boolean;
+  /** `sinceSeq` de la página siguiente cuando `more` es true. */
+  nextSince?: number;
 }
 
 export interface EnlaceClientOptions {
@@ -267,18 +272,30 @@ export class EnlaceClient {
     return wait;
   }
 
-  /** Asientos del historial del dispositivo con seq mayor que sinceSeq. */
+  /**
+   * Asientos del historial del dispositivo con seq mayor que sinceSeq.
+   * La app pagina la respuesta (23 dic 2026); este método sigue las
+   * páginas hasta completar y devuelve el conjunto entero. Con una
+   * app antigua sin paginación devuelve la única página.
+   */
   async syncHistory(sinceSeq: number): Promise<Array<Record<string, unknown>>> {
-    const wait = deferred<HistorySyncFrame>();
-    wait.timer = setTimeout(() => {
-      const index = this.pendingHistory.indexOf(wait);
-      if (index >= 0) this.pendingHistory.splice(index, 1);
-      wait.reject(new EnlaceError(`sin history_sync en ${this.ackTimeoutMs} ms`));
-    }, this.ackTimeoutMs);
-    this.pendingHistory.push(wait);
-    this.send({ type: "sync_history", sinceSeq });
-    const frame = await wait.promise;
-    return frame.entries;
+    const all: Array<Record<string, unknown>> = [];
+    let since = sinceSeq;
+    for (let page = 0; page < 64; page++) {
+      const wait = deferred<HistorySyncFrame>();
+      wait.timer = setTimeout(() => {
+        const index = this.pendingHistory.indexOf(wait);
+        if (index >= 0) this.pendingHistory.splice(index, 1);
+        wait.reject(new EnlaceError(`sin history_sync en ${this.ackTimeoutMs} ms`));
+      }, this.ackTimeoutMs);
+      this.pendingHistory.push(wait);
+      this.send({ type: "sync_history", sinceSeq: since });
+      const frame = await wait.promise;
+      all.push(...frame.entries);
+      if (!frame.more) break;
+      since = frame.nextSince ?? since;
+    }
+    return all;
   }
 
   // -- recepción -------------------------------------------------------

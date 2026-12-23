@@ -25,6 +25,22 @@ class Executor(
      */
     private val apkStager: (String) -> String? = { null },
     val downloads: DownloadStore = DownloadStore(),
+    /**
+     * The accessibility service's three-state status, for a rejection
+     * detail that says precisely what is wrong (23 Dec 2026: after a
+     * crash the system keeps the Settings switch on but does not
+     * rebind the service — «sin activar» sent the owner to a switch
+     * that already showed on). Defaults to deriving it from the
+     * gateway alone; the service injects the full evaluation.
+     */
+    private val screenState: () -> com.marodriguezd.enlace.accessibility.AccessibilityStatus.State =
+        {
+            if (screenGateway.isReady()) {
+                com.marodriguezd.enlace.accessibility.AccessibilityStatus.State.CONNECTED
+            } else {
+                com.marodriguezd.enlace.accessibility.AccessibilityStatus.State.NOT_ENABLED
+            }
+        },
 ) {
 
     fun execute(
@@ -167,7 +183,8 @@ class Executor(
                 return OrderResult(
                     order.id,
                     false,
-                    "servicio de accesibilidad no activo (se concede en Ajustes del sistema)",
+                    com.marodriguezd.enlace.accessibility.AccessibilityStatus
+                        .screenOpDetail(screenState()),
                 )
             }
             return dispatchScreen(order)
