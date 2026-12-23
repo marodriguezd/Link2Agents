@@ -88,6 +88,9 @@ class EnlaceService : Service() {
                 listOfNotNull(cacheDir?.absolutePath, "/data/local/tmp/enlace")
             },
             screenGateway = com.marodriguezd.enlace.accessibility.AccessibilityGateway(),
+            screenState = {
+                com.marodriguezd.enlace.accessibility.AccessibilityStatus.current(this)
+            },
             apkStager = { path -> shellRunner.stageApk(java.io.File(path)) },
         )
         val orders = Executors.newSingleThreadScheduledExecutor()
@@ -95,6 +98,11 @@ class EnlaceService : Service() {
         // Piel TS (P2): the command ledger over the same history —
         // queue, dedupe, batches and sync all fold over this file.
         val ledger = com.marodriguezd.enlace.executor.CommandLedger(history)
+        // The previous process's exits explain themselves in the
+        // visible history (a crash that no order crossed used to
+        // leave no trace at all — 23 Dec 2026).
+        ExitReporter.report(this, history)
+        EnlaceState.history.value = history.load()
         queueDepthSupplier = { ledger.queueDepth() }
         val uploadManager = UploadManager(
             partialDir = java.io.File(cacheDir, "uploads-partial"),
@@ -165,14 +173,24 @@ class EnlaceService : Service() {
                 )
             },
             onSyncHistory = { session, frame ->
-                val entries = ledger.since(frame.optLong("sinceSeq"))
+                // Paged (23 Dec 2026): the whole ledger in one frame
+                // outgrew the channel's frame limits and the sync
+                // failed silently; the client follows nextSince
+                // while `more` is true.
+                val sinceSeq = frame.optLong("sinceSeq")
+                val page = com.marodriguezd.enlace.executor.HistoryPager.page(
+                    ledger.since(sinceSeq),
+                    sinceSeq,
+                )
                 val array = org.json.JSONArray()
-                entries.forEach { array.put(org.json.JSONObject(it.toJson())) }
+                page.entries.forEach { array.put(org.json.JSONObject(it.toJson())) }
                 session.send(
                     org.json.JSONObject()
                         .put("type", "history_sync")
                         .put("entries", array)
                         .put("lastSeq", ledger.lastSeq())
+                        .put("more", page.more)
+                        .put("nextSince", page.nextSince)
                         .toString(),
                 )
             },

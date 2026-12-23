@@ -261,14 +261,32 @@ class DeviceSession:
             raise DeviceError(f"sin estado para el conjunto {batch_id}") from None
 
     async def sync_history(self, since_seq: int = 0, timeout: float = ACK_TIMEOUT_S) -> dict:
-        """Los asientos del registro del teléfono posteriores a since_seq."""
-        self._sync_waiter = asyncio.get_running_loop().create_future()
-        await self._ws.send(json.dumps({"type": "sync_history", "sinceSeq": since_seq}))
-        try:
-            return await asyncio.wait_for(self._sync_waiter, timeout)
-        except asyncio.TimeoutError:
-            self._sync_waiter = None
-            raise DeviceError("sin history_sync de la app") from None
+        """Los asientos del registro del teléfono posteriores a since_seq.
+
+        La app pagina la respuesta (el historial entero en una sola
+        trama reventaba los límites del canal y la sincronización
+        fallaba en silencio, 23 dic 2026): este método sigue las
+        páginas (`more`/`nextSince`) hasta completar y devuelve el
+        conjunto entero, con el `lastSeq` de la última página. Con
+        una app antigua sin paginación devuelve la única página.
+        """
+        entries: list = []
+        last_seq = since_seq
+        since = since_seq
+        for _ in range(64):  # cota de seguridad: 64 páginas × 100
+            self._sync_waiter = asyncio.get_running_loop().create_future()
+            await self._ws.send(json.dumps({"type": "sync_history", "sinceSeq": since}))
+            try:
+                page = await asyncio.wait_for(self._sync_waiter, timeout)
+            except asyncio.TimeoutError:
+                self._sync_waiter = None
+                raise DeviceError("sin history_sync de la app") from None
+            entries.extend(page.get("entries", []))
+            last_seq = page.get("lastSeq", last_seq)
+            if not page.get("more"):
+                break
+            since = page.get("nextSince", since)
+        return {"entries": entries, "lastSeq": last_seq}
 
     # -- puentes de flujo (mecanismo general) ----------------------------
 

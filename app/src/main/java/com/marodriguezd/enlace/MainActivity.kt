@@ -39,10 +39,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.marodriguezd.enlace.accessibility.AccessibilityStatus
 import com.marodriguezd.enlace.config.BatteryExemption
 import com.marodriguezd.enlace.config.CounterpartStore
 import com.marodriguezd.enlace.config.EnlaceConfig
 import com.marodriguezd.enlace.presence.PresenceProbe
+import com.marodriguezd.enlace.presence.PresenceSnapshot
 import com.marodriguezd.enlace.service.EnlaceService
 import com.marodriguezd.enlace.service.EnlaceState
 import com.marodriguezd.enlace.ui.EnlaceSquircleSmall
@@ -64,7 +66,17 @@ class MainActivity : ComponentActivity() {
     private var shizukuReady by mutableStateOf(false)
 
     /** Refreshed on resume: accessibility is enabled in system settings. */
-    private var accessibilityReady by mutableStateOf(false)
+    private var accessibilityState by mutableStateOf(AccessibilityStatus.State.NOT_ENABLED)
+
+    /**
+     * Refreshed on create, on resume and from the screen's own
+     * «Actualizar presencia» button. It used to live in the
+     * composable's `remember`, taken once at first composition:
+     * granting usage access in Settings and coming back repainted
+     * nothing (the presence data was already right; the label was
+     * stale) — caught by the owner on device, 23 Dec 2026.
+     */
+    private var presenceSnapshot by mutableStateOf<PresenceSnapshot?>(null)
 
     private val shizukuPermissionListener =
         rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ ->
@@ -82,6 +94,7 @@ class MainActivity : ComponentActivity() {
         runCatching {
             rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         }
+        presenceSnapshot = PresenceProbe(this).snapshot()
         setContent {
             EnlaceTheme {
                 // La pantalla pinta su fondo y su color de contenido
@@ -96,7 +109,11 @@ class MainActivity : ComponentActivity() {
                     MainScreen(
                         batteryExempt = batteryExempt,
                         shizukuReady = shizukuReady,
-                        accessibilityReady = accessibilityReady,
+                        accessibilityState = accessibilityState,
+                        presenceSnapshot = presenceSnapshot,
+                        onRefreshPresence = {
+                            presenceSnapshot = PresenceProbe(this@MainActivity).snapshot()
+                        },
                     )
                 }
             }
@@ -107,8 +124,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         batteryExempt = BatteryExemption.isExempt(this)
         shizukuReady = com.marodriguezd.enlace.config.ShizukuGate.isReady()
-        accessibilityReady =
-            com.marodriguezd.enlace.accessibility.EnlaceAccessibilityService.instance != null
+        accessibilityState = AccessibilityStatus.current(this)
+        presenceSnapshot = PresenceProbe(this).snapshot()
     }
 
     override fun onDestroy() {
@@ -127,7 +144,13 @@ private fun formatTime(epochMs: Long): String =
     }
 
 @Composable
-private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibilityReady: Boolean) {
+private fun MainScreen(
+    batteryExempt: Boolean,
+    shizukuReady: Boolean,
+    accessibilityState: AccessibilityStatus.State,
+    presenceSnapshot: PresenceSnapshot?,
+    onRefreshPresence: () -> Unit,
+) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val config = remember { EnlaceConfig(context) }
@@ -146,7 +169,7 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
     }
 
     var keepAwake by remember { mutableStateOf(config.keepAwake) }
-    var snapshot by remember { mutableStateOf(PresenceProbe(context).snapshot()) }
+    val snapshot = presenceSnapshot ?: PresenceProbe(context).snapshot()
     var counterparts by remember { mutableStateOf(counterpartStore.names()) }
     var newName by remember { mutableStateOf("") }
     var justCreated by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -216,24 +239,42 @@ private fun MainScreen(batteryExempt: Boolean, shizukuReady: Boolean, accessibil
                         Text("Conceder Shizuku a Enlace")
                     }
                 }
-                if (accessibilityReady) {
-                    Text("Accesibilidad: activa (segunda vía de pantalla disponible)")
-                } else {
-                    Text(
-                        "Accesibilidad: sin activar — la pantalla no se puede ver ni tocar por el canal.",
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    OutlinedButton(
-                        shape = EnlaceSquircleSmall,
-                        onClick = {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        },
-                    ) {
-                        Text("Activar el servicio de accesibilidad de Enlace")
+                when (accessibilityState) {
+                    AccessibilityStatus.State.CONNECTED ->
+                        Text("Accesibilidad: activa (segunda vía de pantalla disponible)")
+                    AccessibilityStatus.State.ENABLED_NOT_CONNECTED -> {
+                        Text(
+                            "Accesibilidad: activada en Ajustes, pero el servicio no está " +
+                                "conectado — tras un cierre inesperado el sistema no lo " +
+                                "revincula solo. Desactívala y vuelve a activarla en Ajustes.",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        OutlinedButton(
+                            shape = EnlaceSquircleSmall,
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            },
+                        ) {
+                            Text("Abrir Ajustes de accesibilidad")
+                        }
+                    }
+                    AccessibilityStatus.State.NOT_ENABLED -> {
+                        Text(
+                            "Accesibilidad: sin activar — la pantalla no se puede ver ni tocar por el canal.",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        OutlinedButton(
+                            shape = EnlaceSquircleSmall,
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            },
+                        ) {
+                            Text("Activar el servicio de accesibilidad de Enlace")
+                        }
                     }
                 }
                 Text("App en primer plano: ${snapshot.foregroundApp ?: "sin permiso de acceso de uso"}")
-                OutlinedButton(onClick = { snapshot = PresenceProbe(context).snapshot() }) {
+                OutlinedButton(onClick = onRefreshPresence) {
                     Text("Actualizar presencia")
                 }
                 if (snapshot.foregroundApp == null) {
