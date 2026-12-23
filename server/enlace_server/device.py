@@ -47,9 +47,10 @@ CHUNK_BYTES = 24 * 1024
 # 24 KiB de la vía original. Medido en el A059 (23 dic 2026, mismo
 # fichero de 20 MiB y misma red): vía original 42 KiB/s; vía rápida
 # con chunk de 256 KiB y ventana de 2 MiB, 0,86 MB/s; con 1 MiB y
-# 8 MiB, 1,23 MB/s; con ventana de 16 MiB, 1,22 MB/s — la meseta
-# dice que el límite ya no es el protocolo sino el camino (proxy
-# de salida + tailnet, con relé DERP). La app anuncia la vía en el
+# 8 MiB, 1,49 MB/s en la corrida oficial (sondas previas ~1,2 MB/s;
+# con ventana de 16 MiB no mejora) — la meseta dice que el límite
+# ya no es el protocolo sino el camino (proxy de salida +
+# tailnet, con relé DERP). La app anuncia la vía en el
 # ack de upload_start ("binary": true); sin anuncio, el cliente
 # usa la vía original.
 BINARY_CHUNK_BYTES = 1024 * 1024

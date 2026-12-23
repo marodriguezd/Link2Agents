@@ -41,7 +41,7 @@ the version that does not fail (SkillOpt as the engine). The
 standing example is upload throughput: measured at ~56 KB/s on
 22 Dec 2026 (ack-per-chunk); beaten on 23 Dec 2026 by the F3 fast
 path (binary frames, 1 MiB chunks, an 8 MiB cumulative-ack
-window): 42 KiB/s → 1.23 MB/s (×29) on the same 20 MiB file and
+window): 42 KiB/s → 1.49 MB/s (×35) on the same 20 MiB file and
 network, where the remaining ceiling is the path (egress proxy +
 tailnet/DERP), not the protocol — the measurement lives in
 docs/PROTOCOL.md.

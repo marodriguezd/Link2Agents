@@ -289,10 +289,11 @@ acumulativo**: la app responde `upload_ack` con su marca
 abortar por desorden — y el emisor mantiene hasta **8 MiB** sin
 confirmar en vuelo, deteniéndose solo cuando la ventana se llena.
 Medido en el A059 el 23 dic 2026 (mismo fichero de 20 MiB, misma
-red): vía original 42 KiB/s; vía rápida **1,23 MB/s** (×29) — y
-subir la ventana a 16 MiB no mejora (1,22 MB/s): con el protocolo
-arreglado, el techo pasa a ser el camino (proxy de salida +
-tailnet, con relé DERP), no el protocolo.
+red, antes y después en la misma sesión): vía original 42 KiB/s
+(492 s); vía rápida **1,49 MB/s** (14,1 s) — ×35. Y subir la
+ventana a 16 MiB no mejora la meseta (~1,2 MB/s en las sondas):
+con el protocolo arreglado, el techo pasa a ser el camino (proxy
+de salida + tailnet, con relé DERP), no el protocolo.
 Si la marca deja de avanzar, el emisor pregunta con
 `{"type":"upload_status","uploadId":"<id>"}` (la app responde su
 `nextSeq` actual) y reenvía desde la marca: reenviar un chunk ya
