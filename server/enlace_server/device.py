@@ -42,13 +42,18 @@ from .client import CLIENT_NAME, CLIENT_VERSION, ClientConfig, load_token
 log = logging.getLogger("enlace-device")
 
 CHUNK_BYTES = 24 * 1024
-# Vía rápida de subida (F3): chunks binarios de 256 KiB sin base64 y
-# ventana de 2 MiB con ack acumulativo, frente al stop-and-wait de
-# 24 KiB de la vía original (~56 KB/s medidos). La app anuncia la
-# vía en el ack de upload_start ("binary": true); sin anuncio, el
-# cliente usa la vía original.
-BINARY_CHUNK_BYTES = 256 * 1024
-UPLOAD_WINDOW_BYTES = 2 * 1024 * 1024
+# Vía rápida de subida (F3): chunks binarios de 1 MiB sin base64 y
+# ventana de 8 MiB con ack acumulativo, frente al stop-and-wait de
+# 24 KiB de la vía original. Medido en el A059 (23 dic 2026, mismo
+# fichero de 20 MiB y misma red): vía original 42 KiB/s; vía rápida
+# con chunk de 256 KiB y ventana de 2 MiB, 0,86 MB/s; con 1 MiB y
+# 8 MiB, 1,23 MB/s; con ventana de 16 MiB, 1,22 MB/s — la meseta
+# dice que el límite ya no es el protocolo sino el camino (proxy
+# de salida + tailnet, con relé DERP). La app anuncia la vía en el
+# ack de upload_start ("binary": true); sin anuncio, el cliente
+# usa la vía original.
+BINARY_CHUNK_BYTES = 1024 * 1024
+UPLOAD_WINDOW_BYTES = 8 * 1024 * 1024
 STALL_TIMEOUT_S = 15.0
 ORDER_TIMEOUT_S = 180.0
 ACK_TIMEOUT_S = 30.0

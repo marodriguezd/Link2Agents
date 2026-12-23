@@ -282,12 +282,17 @@ completo (medido: ~56 KB/s; un APK de 65 MB tarda ~19 min). Si el
 ack de `upload_start` trae `"binary": true`, el cliente puede usar
 la vía rápida: los chunks viajan como **tramas binarias**
 (opcode 2) con la cabecera fija `[16 B uploadId en binario]
-[4 B seq, big-endian][datos en crudo]`, de **256 KiB** por chunk
+[4 B seq, big-endian][datos en crudo]`, de **1 MiB** por chunk
 (máximo 1 MiB), y el control de flujo es una **ventana con ack
 acumulativo**: la app responde `upload_ack` con su marca
 (`nextSeq`) tras cada chunk — escrito, duplicado o hueco, sin
-abortar por desorden — y el emisor mantiene hasta **2 MiB** sin
+abortar por desorden — y el emisor mantiene hasta **8 MiB** sin
 confirmar en vuelo, deteniéndose solo cuando la ventana se llena.
+Medido en el A059 el 23 dic 2026 (mismo fichero de 20 MiB, misma
+red): vía original 42 KiB/s; vía rápida **1,23 MB/s** (×29) — y
+subir la ventana a 16 MiB no mejora (1,22 MB/s): con el protocolo
+arreglado, el techo pasa a ser el camino (proxy de salida +
+tailnet, con relé DERP), no el protocolo.
 Si la marca deja de avanzar, el emisor pregunta con
 `{"type":"upload_status","uploadId":"<id>"}` (la app responde su
 `nextSeq` actual) y reenvía desde la marca: reenviar un chunk ya

@@ -409,7 +409,10 @@ class FakeApp:
 
 def run_with_app(app: FakeApp, scenario) -> None:
     async def main() -> None:
-        async with websockets.serve(app.handler, "127.0.0.1", 0) as srv:
+        # max_size: la librería corta a 1 MiB por defecto y un chunk
+        # binario de la vía rápida es 1 MiB + cabecera (la app real
+        # acepta hasta 1 MiB + 1024; aquí se deja margen).
+        async with websockets.serve(app.handler, "127.0.0.1", 0, max_size=4 * 1024 * 1024) as srv:
             port = srv.sockets[0].getsockname()[1]
             config = ClientConfig(host="127.0.0.1", port=port, proxy=None)
             await scenario(config)
@@ -626,12 +629,12 @@ def test_sync_history_follows_pages():
 
 def test_upload_binary_windowed_fast_path(tmp_path: Path):
     """F3: con la vía anunciada, la subida va en tramas binarias de
-    256 KiB con ventana, y el contenido llega íntegro (el SHA-256
+    1 MiB con ventana, y el contenido llega íntegro (el SHA-256
     del finish manda, como en la vía original)."""
     app = FakeApp()
     app.binary_uploads = True
     apk = tmp_path / "grande.apk"
-    payload = os.urandom(700_000)  # 3 chunks binarios (el último, parcial)
+    payload = os.urandom(2_500_000)  # 3 chunks binarios de 1 MiB (el último, parcial)
     apk.write_bytes(payload)
 
     async def scenario(config: ClientConfig) -> None:
@@ -642,7 +645,7 @@ def test_upload_binary_windowed_fast_path(tmp_path: Path):
     run_with_app(app, scenario)
     assert app.uploaded["/cache/uploads/grande.apk"] == payload
     assert len(app.binary_frames) == 3
-    assert max(app.binary_frames) > 200 * 1024  # chunks reales de 256 KiB
+    assert max(app.binary_frames) > 1024 * 1024  # chunks reales de 1 MiB
 
 
 def test_upload_without_binary_announce_uses_legacy(tmp_path: Path):
