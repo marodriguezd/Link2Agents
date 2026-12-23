@@ -39,8 +39,12 @@ can be improved, is improved**, with the measurement as the
 evidence — measure, catch what fails or underperforms, keep
 the version that does not fail (SkillOpt as the engine). The
 standing example is upload throughput: measured at ~56 KB/s on
-22 Dec 2026 (ack-per-chunk), with larger chunks or windowed
-acks as the named candidates to beat that number.
+22 Dec 2026 (ack-per-chunk); beaten on 23 Dec 2026 by the F3 fast
+path (binary frames, 1 MiB chunks, an 8 MiB cumulative-ack
+window): 42 KiB/s → 1.49 MB/s (×35) on the same 20 MiB file and
+network, where the remaining ceiling is the path (egress proxy +
+tailnet/DERP), not the protocol — the measurement lives in
+docs/PROTOCOL.md.
 
 The direction all of it serves is the product's north star
 (owner's words, 22 Dec 2026): **an external agent should need

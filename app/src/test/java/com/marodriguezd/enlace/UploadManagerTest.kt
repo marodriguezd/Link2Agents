@@ -162,4 +162,53 @@ class UploadManagerTest {
         assertFalse(File(tmp.root, "partial/u6.part").exists())
         assertEquals(emptySet<String>(), uploads.activeUploads())
     }
+
+    @Test
+    fun `binary chunks land verified, duplicates and gaps carry the watermark`() {
+        val uploads = manager()
+        val content = ByteArray(600_000) { (it % 251).toByte() } // 3 chunks binarios
+        assertTrue(
+            uploads.begin("ub", "grande.apk", content.size.toLong(), sha256(content))
+                is UploadManager.BeginResult.Ok,
+        )
+        val chunk = 256 * 1024
+        val parts = (0 until 3).map { i ->
+            content.copyOfRange(i * chunk, minOf((i + 1) * chunk, content.size))
+        }
+        // Un hueco se responde con la marca, sin abortar.
+        val gap = uploads.writeBinaryChunk("ub", 1, parts[1])
+        assertTrue(gap is UploadManager.BinaryResult.Gap)
+        assertEquals(0, (gap as UploadManager.BinaryResult.Gap).nextSeq)
+        // En orden: escribe y avanza.
+        val w0 = uploads.writeBinaryChunk("ub", 0, parts[0])
+        assertTrue(w0 is UploadManager.BinaryResult.Written)
+        assertEquals(1, (w0 as UploadManager.BinaryResult.Written).nextSeq)
+        // Un duplicado se re-confirma sin reescribir.
+        val dup = uploads.writeBinaryChunk("ub", 0, parts[0])
+        assertTrue(dup is UploadManager.BinaryResult.Duplicate)
+        assertEquals(1, (dup as UploadManager.BinaryResult.Duplicate).nextSeq)
+        assertTrue(uploads.writeBinaryChunk("ub", 1, parts[1]) is UploadManager.BinaryResult.Written)
+        assertTrue(uploads.writeBinaryChunk("ub", 2, parts[2]) is UploadManager.BinaryResult.Written)
+        assertEquals(3, uploads.nextSeq("ub"))
+        val done = uploads.finish("ub")
+        assertTrue(done is UploadManager.FinishResult.Done)
+        val path = (done as UploadManager.FinishResult.Done).path
+        assertTrue(File(path).readBytes().contentEquals(content))
+    }
+
+    @Test
+    fun `a binary chunk over the cap is rejected, and an unknown upload too`() {
+        val uploads = manager()
+        val content = ByteArray(100) { it.toByte() }
+        uploads.begin("uc", "a.apk", content.size.toLong(), sha256(content))
+        val big = ByteArray(UploadManager.MAX_BINARY_CHUNK_BYTES + 1)
+        assertTrue(
+            uploads.writeBinaryChunk("uc", 0, big) is UploadManager.BinaryResult.Rejected,
+        )
+        assertTrue(
+            uploads.writeBinaryChunk("no-existe", 0, content)
+                is UploadManager.BinaryResult.Rejected,
+        )
+        assertEquals(null, uploads.nextSeq("no-existe"))
+    }
 }

@@ -42,6 +42,20 @@ from .client import CLIENT_NAME, CLIENT_VERSION, ClientConfig, load_token
 log = logging.getLogger("enlace-device")
 
 CHUNK_BYTES = 24 * 1024
+# Vía rápida de subida (F3): chunks binarios de 1 MiB sin base64 y
+# ventana de 8 MiB con ack acumulativo, frente al stop-and-wait de
+# 24 KiB de la vía original. Medido en el A059 (23 dic 2026, mismo
+# fichero de 20 MiB y misma red): vía original 42 KiB/s; vía rápida
+# con chunk de 256 KiB y ventana de 2 MiB, 0,86 MB/s; con 1 MiB y
+# 8 MiB, 1,49 MB/s en la corrida oficial (sondas previas ~1,2 MB/s;
+# con ventana de 16 MiB no mejora) — la meseta dice que el límite
+# ya no es el protocolo sino el camino (proxy de salida +
+# tailnet, con relé DERP). La app anuncia la vía en el
+# ack de upload_start ("binary": true); sin anuncio, el cliente
+# usa la vía original.
+BINARY_CHUNK_BYTES = 1024 * 1024
+UPLOAD_WINDOW_BYTES = 8 * 1024 * 1024
+STALL_TIMEOUT_S = 15.0
 ORDER_TIMEOUT_S = 180.0
 ACK_TIMEOUT_S = 30.0
 # Reenvíos de un chunk cuyo ack no llega: la app re-confirma la
@@ -405,8 +419,24 @@ class DeviceSession:
             ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
             if not ack.get("ok"):
                 raise DeviceError(f"subida rechazada: {ack.get('detail')}")
-            seq = 0
-            for start in range(0, len(data), CHUNK_BYTES):
+            if ack.get("binary"):
+                await self._upload_binary(data, upload_id, queue)
+            else:
+                await self._upload_legacy(data, upload_id, queue)
+            await self._ws.send(
+                json.dumps({"type": "upload_finish", "uploadId": upload_id})
+            )
+            ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
+            if not ack.get("ok"):
+                raise DeviceError(f"subida no verificada: {ack.get('detail')}")
+            return str(ack.get("path") or "")
+        finally:
+            self._upload_acks.pop(upload_id, None)
+
+    async def _upload_legacy(self, data: bytes, upload_id: str, queue: asyncio.Queue) -> None:
+        """La vía original: base64 en tramas de texto, ack por chunk."""
+        seq = 0
+        for start in range(0, len(data), CHUNK_BYTES):
                 chunk = data[start : start + CHUNK_BYTES]
                 frame = json.dumps(
                     {
@@ -433,15 +463,54 @@ class DeviceSession:
                             seq, ACK_TIMEOUT_S, resends, MAX_CHUNK_RESENDS,
                         )
                 seq += 1
-            await self._ws.send(
-                json.dumps({"type": "upload_finish", "uploadId": upload_id})
-            )
-            ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
+
+    async def _upload_binary(self, data: bytes, upload_id: str, queue: asyncio.Queue) -> None:
+        """La vía rápida (F3): tramas binarias y ventana con ack acumulativo.
+
+        Cada trama es [16 B id][4 B seq big-endian][datos en crudo].
+        La app confirma con una marca acumulativa (nextSeq); el
+        emisor mantiene hasta UPLOAD_WINDOW_BYTES sin confirmar en
+        vuelo y solo se detiene cuando la ventana se llena. Si la
+        marca deja de avanzar, pregunta el estado (upload_status) y
+        reenvía desde la marca de la app: reenviar un chunk ya
+        escrito es inocuo (la app lo re-confirma sin reescribir).
+        """
+        uid = uuid.UUID(upload_id).bytes
+        total = (len(data) + BINARY_CHUNK_BYTES - 1) // BINARY_CHUNK_BYTES
+        sent = 0
+        acked = 0
+        stalls = 0
+        while acked < total:
+            while (
+                sent < total
+                and (sent - acked) * BINARY_CHUNK_BYTES < UPLOAD_WINDOW_BYTES
+            ):
+                chunk = data[sent * BINARY_CHUNK_BYTES : (sent + 1) * BINARY_CHUNK_BYTES]
+                await self._ws.send(uid + sent.to_bytes(4, "big") + chunk)
+                sent += 1
+            try:
+                ack = await asyncio.wait_for(queue.get(), STALL_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                stalls += 1
+                if stalls > MAX_CHUNK_RESENDS:
+                    raise DeviceError(
+                        f"subida binaria estancada en el chunk {acked}/{total}"
+                    ) from None
+                log.warning(
+                    "subida binaria sin avance en %.0f s; pregunto el estado (%d/%d)",
+                    STALL_TIMEOUT_S, stalls, MAX_CHUNK_RESENDS,
+                )
+                sent = acked  # reenviar desde la marca confirmada
+                await self._ws.send(
+                    json.dumps({"type": "upload_status", "uploadId": upload_id})
+                )
+                continue
             if not ack.get("ok"):
-                raise DeviceError(f"subida no verificada: {ack.get('detail')}")
-            return str(ack.get("path") or "")
-        finally:
-            self._upload_acks.pop(upload_id, None)
+                raise DeviceError(f"chunk rechazado: {ack.get('detail')}")
+            nxt = ack.get("nextSeq")
+            if nxt is not None and nxt > acked:
+                acked = nxt
+                stalls = 0
 
     async def install_apk(self, local_path: Path) -> dict:
         """La operación completa de la salida: subir el APK e instalarlo."""

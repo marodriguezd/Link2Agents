@@ -53,6 +53,10 @@ class FakeApp:
         # log (one entry per real execution — dedupe keeps it at 1)
         # and a mini history with seq for sync_history.
         self.page_size: int | None = None  # history_sync paging (app, 23 dic 2026)
+        # Vía rápida de subida (F3): la app falsa solo la anuncia si
+        # el test lo pide; las tramas binarias recibidas se anotan.
+        self.binary_uploads = False
+        self.binary_frames: list[int] = []
         self.commands: dict[str, dict] = {}
         self.executions: list[str] = []
         self.history: list[dict] = []
@@ -77,6 +81,9 @@ class FakeApp:
         uploads: dict[str, dict] = {}
         try:
             async for raw in ws:
+                if isinstance(raw, (bytes, bytearray)):
+                    await self._upload_binary_frame(ws, uploads, bytes(raw))
+                    continue
                 frame = json.loads(raw)
                 kind = frame.get("type")
                 if kind == "order":
@@ -130,7 +137,22 @@ class FakeApp:
                         "next": 0,
                     }
                     await ws.send(json.dumps(
-                        {"type": "upload_ack", "uploadId": frame["uploadId"], "ok": True}
+                        {
+                            "type": "upload_ack",
+                            "uploadId": frame["uploadId"],
+                            "ok": True,
+                            "binary": self.binary_uploads,
+                        }
+                    ))
+                elif kind == "upload_status":
+                    up = uploads.get(frame["uploadId"])
+                    await ws.send(json.dumps(
+                        {
+                            "type": "upload_ack",
+                            "uploadId": frame["uploadId"],
+                            "ok": up is not None,
+                            "nextSeq": up["next"] if up else 0,
+                        }
                     ))
                 elif kind == "upload_chunk":
                     up = uploads[frame["uploadId"]]
@@ -351,9 +373,46 @@ class FakeApp:
         ))
 
 
+    async def _upload_binary_frame(self, ws, uploads, raw: bytes) -> None:
+        """Una trama binaria de subida (F3): [16 B id][4 B seq][datos].
+
+        Misma disciplina que la app: en orden escribe, duplicado
+        re-confirma sin reescribir, hueco responde la marca sin
+        abortar; toda salida es un ack acumulativo con nextSeq.
+        """
+        upload_id = raw[:16].hex()
+        seq = int.from_bytes(raw[16:20], "big")
+        self.binary_frames.append(len(raw))
+        up = uploads.get(upload_id)
+        if up is None:
+            await ws.send(json.dumps(
+                {
+                    "type": "upload_ack",
+                    "uploadId": upload_id,
+                    "ok": False,
+                    "detail": f"subida desconocida: {upload_id}",
+                }
+            ))
+            return
+        if seq == up["next"]:
+            up["data"] += raw[20:]
+            up["next"] += 1
+        await ws.send(json.dumps(
+            {
+                "type": "upload_ack",
+                "uploadId": upload_id,
+                "ok": True,
+                "nextSeq": up["next"],
+            }
+        ))
+
+
 def run_with_app(app: FakeApp, scenario) -> None:
     async def main() -> None:
-        async with websockets.serve(app.handler, "127.0.0.1", 0) as srv:
+        # max_size: la librería corta a 1 MiB por defecto y un chunk
+        # binario de la vía rápida es 1 MiB + cabecera (la app real
+        # acepta hasta 1 MiB + 1024; aquí se deja margen).
+        async with websockets.serve(app.handler, "127.0.0.1", 0, max_size=4 * 1024 * 1024) as srv:
             port = srv.sockets[0].getsockname()[1]
             config = ClientConfig(host="127.0.0.1", port=port, proxy=None)
             await scenario(config)
@@ -566,3 +625,42 @@ def test_sync_history_follows_pages():
             assert sync["lastSeq"] == seqs[-1]
 
     run_with_app(app, scenario)
+
+
+def test_upload_binary_windowed_fast_path(tmp_path: Path):
+    """F3: con la vía anunciada, la subida va en tramas binarias de
+    1 MiB con ventana, y el contenido llega íntegro (el SHA-256
+    del finish manda, como en la vía original)."""
+    app = FakeApp()
+    app.binary_uploads = True
+    apk = tmp_path / "grande.apk"
+    payload = os.urandom(2_500_000)  # 3 chunks binarios de 1 MiB (el último, parcial)
+    apk.write_bytes(payload)
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            path = await device.upload_apk(apk)
+        assert path == "/cache/uploads/grande.apk"
+
+    run_with_app(app, scenario)
+    assert app.uploaded["/cache/uploads/grande.apk"] == payload
+    assert len(app.binary_frames) == 3
+    assert max(app.binary_frames) > 1024 * 1024  # chunks reales de 1 MiB
+
+
+def test_upload_without_binary_announce_uses_legacy(tmp_path: Path):
+    """Sin el anuncio en upload_start, el cliente se queda en la
+    vía base64 original: compatibilidad con apps anteriores a F3."""
+    app = FakeApp()
+    apk = tmp_path / "viejo.apk"
+    payload = os.urandom(70_000)
+    apk.write_bytes(payload)
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            path = await device.upload_apk(apk)
+        assert path == "/cache/uploads/viejo.apk"
+
+    run_with_app(app, scenario)
+    assert app.uploaded["/cache/uploads/viejo.apk"] == payload
+    assert app.binary_frames == []

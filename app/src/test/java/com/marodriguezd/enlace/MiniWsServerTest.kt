@@ -19,11 +19,37 @@ class MiniWsServerTest {
         }
     }
 
+    private class BinaryEchoHandler : MiniWsServer.Handler {
+        val binaries = LinkedBlockingQueue<ByteArray>()
+        override fun onOpen(conn: MiniWsServer.Connection) {}
+        override fun onMessage(conn: MiniWsServer.Connection, text: String) {}
+        override fun onBinaryMessage(conn: MiniWsServer.Connection, payload: ByteArray) {
+            binaries += payload
+        }
+    }
+
     private fun withServer(block: (Int) -> Unit) {
         val server = MiniWsServer("/enlace", EchoHandler())
         val port = server.start(InetAddress.getByName("127.0.0.1"), 0)
         try {
             block(port)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a large binary frame is delivered whole (F3 upload path)`() {
+        val handler = BinaryEchoHandler()
+        val server = MiniWsServer("/enlace", handler)
+        val port = server.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            val client = RawWsClient.connect(port)
+            val payload = ByteArray(300_000) { (it % 253).toByte() }
+            client.sendFrame(0x2, payload)
+            val got = handler.binaries.poll(5, TimeUnit.SECONDS)
+            assertTrue(got != null && got.contentEquals(payload))
+            client.close()
         } finally {
             server.stop()
         }
