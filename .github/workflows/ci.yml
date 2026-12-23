@@ -15,7 +15,28 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v3
-      - name: Install SDK 37
-        run: sdkmanager "platforms;android-37.2" "build-tools;37.0.0"
+        with:
+          # Only what the stable sdkmanager channel carries: with no
+          # `packages:` input this action also tries to install the
+          # old default set, including the package 'tools', which no
+          # longer exists — every run died in this step before the
+          # gauntlet could run. The platform and build-tools are
+          # installed by the next step.
+          packages: 'platform-tools'
+      - name: Install Android SDK packages
+        working-directory: ${{ runner.temp }}
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          # Licenses first (idempotent): nothing below prompts.
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          # Build tools exist in the stable channel.
+          "$SDKMANAGER" "build-tools;37.0.0"
+          # The API 37.2 platform (this app compiles against API 37
+          # minor level 2): try stable, fall back to canary
+          # (channel 3), where Google publishes the minor platforms.
+          "$SDKMANAGER" "platforms;android-37.2" \
+            || "$SDKMANAGER" --channel=3 "platforms;android-37.2"
+          # Hard check: Gradle cannot proceed without the platform.
+          test -d "$ANDROID_HOME/platforms/android-37.2"
       - name: Gauntlet
         run: scripts/gauntlet.sh
