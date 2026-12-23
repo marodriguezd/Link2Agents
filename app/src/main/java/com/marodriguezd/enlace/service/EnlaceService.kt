@@ -47,6 +47,7 @@ class EnlaceService : Service() {
     private var listener: EnlaceListener? = null
     private var tickExecutor: ScheduledExecutorService? = null
     private var orderExecutor: ScheduledExecutorService? = null
+    private var uploadChunkExecutor: java.util.concurrent.ExecutorService? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -95,6 +96,11 @@ class EnlaceService : Service() {
         )
         val orders = Executors.newSingleThreadScheduledExecutor()
         orderExecutor = orders
+        // F3: binary upload chunks get their own thread — they must
+        // never queue behind orders (a 256 KiB write is fast, but
+        // the window only works if acks flow while orders run).
+        val uploadChunks = Executors.newSingleThreadExecutor()
+        uploadChunkExecutor = uploadChunks
         // Piel TS (P2): the command ledger over the same history —
         // queue, dedupe, batches and sync all fold over this file.
         val ledger = com.marodriguezd.enlace.executor.CommandLedger(history)
@@ -197,6 +203,11 @@ class EnlaceService : Service() {
             onUpload = { session, frame ->
                 orders.execute {
                     handleUpload(session, frame, uploadManager, history, uploadsBySession)
+                }
+            },
+            onUploadBinary = { session, payload ->
+                uploadChunks.execute {
+                    handleUploadBinary(session, payload, uploadManager, uploadsBySession)
                 }
             },
             onBridge = { session, frame ->
@@ -592,7 +603,11 @@ class EnlaceService : Service() {
                         uploadsBySession.computeIfAbsent(session) {
                             java.util.Collections.synchronizedSet(mutableSetOf())
                         }.add(uploadId)
-                        ack(true, "subida aceptada")
+                        // F3: the fast path is available for this
+                        // upload (binary frames + windowed acks); a
+                        // client that ignores the field keeps the
+                        // original base64 path.
+                        ack(true, "subida aceptada", mapOf("binary" to true))
                     }
                     is UploadManager.BeginResult.Rejected ->
                         ack(false, result.reason)
@@ -611,6 +626,16 @@ class EnlaceService : Service() {
                         uploads.abort(uploadId)
                         ack(false, result.reason + " (subida abortada)")
                     }
+                }
+            }
+            "upload_status" -> {
+                // F3: the sender asks where the watermark stands
+                // (after a stall) and rewinds to it.
+                val next = uploads.nextSeq(uploadId)
+                if (next == null) {
+                    ack(false, "subida desconocida: $uploadId")
+                } else {
+                    ack(true, "marca actual", mapOf("nextSeq" to next))
                 }
             }
             "upload_finish" -> {
@@ -650,6 +675,55 @@ class EnlaceService : Service() {
         }
     }
 
+    /**
+     * One binary upload chunk (F3): the frame is
+     * `[16 B uploadId][4 B seq, big-endian][data]`. Every outcome is
+     * answered with a cumulative `upload_ack` carrying the
+     * watermark (`nextSeq`), so the sender can keep a window of
+     * chunks in flight instead of stop-and-wait; a duplicate or a
+     * gap is answered with the watermark, only a fatal outcome
+     * aborts the upload.
+     */
+    private fun handleUploadBinary(
+        session: EnlaceListener.Session,
+        payload: ByteArray,
+        uploads: UploadManager,
+        uploadsBySession: java.util.concurrent.ConcurrentHashMap<EnlaceListener.Session, MutableSet<String>>,
+    ) {
+        if (payload.size < 20) return // cannot even name the upload
+        val uploadId = buildString(32) {
+            for (i in 0 until 16) append((payload[i].toInt() and 0xFF).toString(16).padStart(2, '0'))
+        }
+        val seq = ((payload[16].toInt() and 0xFF) shl 24) or
+            ((payload[17].toInt() and 0xFF) shl 16) or
+            ((payload[18].toInt() and 0xFF) shl 8) or
+            (payload[19].toInt() and 0xFF)
+
+        fun ack(ok: Boolean, detail: String, nextSeq: Int?) {
+            val json = org.json.JSONObject()
+            json.put("type", "upload_ack")
+            json.put("uploadId", uploadId)
+            json.put("ok", ok)
+            json.put("detail", detail)
+            if (nextSeq != null) json.put("nextSeq", nextSeq)
+            session.send(json.toString())
+        }
+
+        when (val result = uploads.writeBinaryChunk(uploadId, seq, payload, 20, payload.size - 20)) {
+            is UploadManager.BinaryResult.Written ->
+                ack(true, "chunk recibido", result.nextSeq)
+            is UploadManager.BinaryResult.Duplicate ->
+                ack(true, "chunk ya recibido", result.nextSeq)
+            is UploadManager.BinaryResult.Gap ->
+                ack(true, "fuera de orden: reenvía desde la marca", result.nextSeq)
+            is UploadManager.BinaryResult.Rejected -> {
+                uploads.abort(uploadId)
+                uploadsBySession[session]?.remove(uploadId)
+                ack(false, result.reason + " (subida abortada)", null)
+            }
+        }
+    }
+
     private fun setListenerState(state: ListenerState, detail: String) {
         val current = EnlaceState.state.value
         if (current.listenerState != state || current.listenerDetail != detail) {
@@ -677,6 +751,8 @@ class EnlaceService : Service() {
         tickExecutor = null
         orderExecutor?.shutdownNow()
         orderExecutor = null
+        uploadChunkExecutor?.shutdownNow()
+        uploadChunkExecutor = null
         listener?.stop()
         listener = null
         wakeLock?.let { if (it.isHeld) it.release() }

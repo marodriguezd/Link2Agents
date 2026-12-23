@@ -26,6 +26,7 @@ class EnlaceListener(
     private val onPresenceRequest: (Session) -> Unit,
     private val onOrder: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onUpload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
+    private val onUploadBinary: (Session, ByteArray) -> Unit = { _, _ -> },
     private val onDownload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onBatch: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onBatchStatus: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
@@ -145,7 +146,7 @@ class EnlaceListener(
                 // closed list and records every attempt in the history.
                 "order" -> frame?.let { onOrder(session, it) }
                 // F2 piece 2: APK uploads in chunks (UploadManager).
-                "upload_start", "upload_chunk", "upload_finish" ->
+                "upload_start", "upload_chunk", "upload_finish", "upload_status" ->
                     frame?.let { onUpload(session, it) }
                 // F2 piece 3: downloads (screenshot images) are pulled.
                 "download_start" -> frame?.let { onDownload(session, it) }
@@ -161,6 +162,18 @@ class EnlaceListener(
                     "Mensaje de ${session.counterpart}: ${text.take(120)}",
                 )
             }
+        }
+
+        override fun onBinaryMessage(conn: MiniWsServer.Connection, payload: ByteArray) {
+            val session = sessions[conn] ?: return
+            session.lastInboundMs = System.currentTimeMillis()
+            // Same discipline as text: nothing before authentication.
+            if (session.counterpart == null) {
+                onEvent("Trama binaria sin autenticar desde ${conn.remoteAddress}")
+                conn.close(1008, "auth")
+                return
+            }
+            onUploadBinary(session, payload)
         }
 
         override fun onClose(conn: MiniWsServer.Connection, code: Int, reason: String) {

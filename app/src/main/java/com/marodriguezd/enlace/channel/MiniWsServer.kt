@@ -38,6 +38,15 @@ class MiniWsServer(
         fun onOpen(conn: Connection)
         fun onMessage(conn: Connection, text: String)
 
+        /**
+         * A binary frame (F3: upload chunks without base64). The
+         * default refuses: a handler that does not implement the
+         * binary path keeps the old text-only behaviour.
+         */
+        fun onBinaryMessage(conn: Connection, payload: ByteArray) {
+            conn.close(1003, "binary not supported")
+        }
+
         /** Any inbound frame (text, ping, pong) — proof of life. */
         fun onActivity(conn: Connection) {}
         fun onClose(conn: Connection, code: Int, reason: String) {}
@@ -194,7 +203,10 @@ class MiniWsServer(
             }
             // Check BEFORE allocating or reading the payload: a hostile
             // declared length must cost us nothing (CVE-2026-90584).
-            if (length < 0 || length > MAX_FRAME_BYTES) {
+            // Binary frames (upload data) get their own, larger cap;
+            // control text keeps the small one.
+            val frameCap = if (opcode == OP_BINARY) MAX_BINARY_FRAME_BYTES else MAX_FRAME_BYTES
+            if (length < 0 || length > frameCap) {
                 conn.close(1009, "frame too large")
                 return
             }
@@ -217,6 +229,13 @@ class MiniWsServer(
                         return
                     }
                     handler.onMessage(conn, String(payload, Charsets.UTF_8))
+                }
+                OP_BINARY -> {
+                    if (!fin) {
+                        conn.close(1003, "fragmentation not supported")
+                        return
+                    }
+                    handler.onBinaryMessage(conn, payload)
                 }
                 OP_CLOSE -> {
                     val code = if (payload.size >= 2) {
@@ -289,8 +308,12 @@ class MiniWsServer(
         const val BACKLOG = 8
         const val MAX_HEADER_BYTES = 16 * 1024
         const val MAX_FRAME_BYTES = 64 * 1024
+
+        /** Cap for binary data frames (F3 upload chunks + header). */
+        const val MAX_BINARY_FRAME_BYTES = 1024 * 1024 + 1024
         const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
         const val OP_TEXT = 0x1
+        const val OP_BINARY = 0x2
         const val OP_CLOSE = 0x8
         const val OP_PING = 0x9
         const val OP_PONG = 0xA

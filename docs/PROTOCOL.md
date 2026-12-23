@@ -277,6 +277,27 @@ aborto. El cliente lee los acks por su `nextSeq` y descarta los
 duplicados tardíos. La integridad no depende de este baile: manda
 el SHA-256 de `upload_finish`, como siempre.
 
+**La vía rápida (F3).** La vía anterior mueve 24 KiB por ciclo
+completo (medido: ~56 KB/s; un APK de 65 MB tarda ~19 min). Si el
+ack de `upload_start` trae `"binary": true`, el cliente puede usar
+la vía rápida: los chunks viajan como **tramas binarias**
+(opcode 2) con la cabecera fija `[16 B uploadId en binario]
+[4 B seq, big-endian][datos en crudo]`, de **256 KiB** por chunk
+(máximo 1 MiB), y el control de flujo es una **ventana con ack
+acumulativo**: la app responde `upload_ack` con su marca
+(`nextSeq`) tras cada chunk — escrito, duplicado o hueco, sin
+abortar por desorden — y el emisor mantiene hasta **2 MiB** sin
+confirmar en vuelo, deteniéndose solo cuando la ventana se llena.
+Si la marca deja de avanzar, el emisor pregunta con
+`{"type":"upload_status","uploadId":"<id>"}` (la app responde su
+`nextSeq` actual) y reenvía desde la marca: reenviar un chunk ya
+escrito es inocuo, la app lo re-confirma sin reescribir. Las
+tramas de texto conservan su tope de 64 KiB; las binarias tienen
+el suyo (1 MiB + cabecera). Sin el anuncio `binary`, todo sigue
+como en la vía original: despliegues escalonados no se rompen.
+La verificación de tamaño + SHA-256 en `upload_finish` y el tope
+de 200 MB son idénticos en ambas vías.
+
 ## Descargas (pieza 3 de F2)
 
 El espejo de la subida, para las capturas: tras el resultado de
