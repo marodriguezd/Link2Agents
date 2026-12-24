@@ -22,6 +22,9 @@ export type ShellCommandName = (typeof SHELL_COMMANDS)[number];
 export const PRESS_KEYS = ["back", "home", "recents"] as const;
 export type PressKey = (typeof PRESS_KEYS)[number];
 
+export const LOGCAT_BUFFERS = ["crash", "main"] as const;
+export type LogcatBuffer = (typeof LOGCAT_BUFFERS)[number];
+
 export type OpName =
   | "ping"
   | "launch_app"
@@ -35,7 +38,9 @@ export type OpName =
   | "swipe"
   | "type_text"
   | "press_key"
-  | "screenshot";
+  | "screenshot"
+  | "logcat"
+  | "tombstone";
 
 export interface Command<A extends Record<string, unknown> = Record<string, unknown>> {
   readonly op: OpName;
@@ -75,6 +80,15 @@ export type TypeTextArgs = {
 };
 export type PressKeyArgs = {
   key: PressKey;
+};
+export type LogcatArgs = {
+  package: string;
+  buffer?: LogcatBuffer;
+  minutes?: number;
+  lines?: number;
+};
+export type TombstoneArgs = {
+  package: string;
 };
 
 export function ping(): Command<EmptyArgs> {
@@ -139,8 +153,18 @@ export function screenshot(): Command<EmptyArgs> {
   return { op: "screenshot", args: {} };
 }
 
+export function logcat(args: LogcatArgs): Command<LogcatArgs> {
+  assertValidCommand("logcat", args);
+  return { op: "logcat", args };
+}
+
+export function tombstone(args: TombstoneArgs): Command<TombstoneArgs> {
+  assertValidCommand("tombstone", args);
+  return { op: "tombstone", args };
+}
+
 /**
- * Registro op → constructor, con las 13 operaciones del catálogo.
+ * Registro op → constructor, con las 15 operaciones del catálogo.
  * El chequeo de deriva (scripts/check-catalog.py) y el test de
  * conformidad leen este conjunto: debe ser idéntico al catálogo.
  */
@@ -158,6 +182,8 @@ export const BUILDERS = {
   type_text: (args: TypeTextArgs) => typeText(args),
   press_key: (args: PressKeyArgs) => pressKey(args),
   screenshot: () => screenshot(),
+  logcat: (args: LogcatArgs) => logcat(args),
+  tombstone: (args: TombstoneArgs) => tombstone(args),
 } as const satisfies Record<OpName, unknown>;
 
 export const OP_NAMES = Object.keys(BUILDERS) as OpName[];

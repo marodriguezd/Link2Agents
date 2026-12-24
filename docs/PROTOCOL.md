@@ -164,6 +164,8 @@ desconocida = `ok:false`):
 | `type_text` | `text` | Al campo con el foco; **rechazado si el campo es de contraseña** (raíl de texto de Buddy, mecanizado en el ejecutor y en la pasarela); máx 500 caracteres |
 | `press_key` | `key` | Lista cerrada: `back`, `home`, `recents` |
 | `screenshot` | — | JPEG por accesibilidad (API 30+); el resultado trae `downloadId`, tamaño, SHA-256 y nº de trozos, y la imagen se **descarga** (abajo) |
+| `logcat` | `package`, `buffer?`, `minutes?`, `lines?` | Solo lectura y solo flota. Un búfer con nombre (`crash` por defecto, o `main`), ventana de tiempo opcional (`minutes` 1–180) y tope de líneas devueltas (`lines` 1–500, 200 por defecto). El búfer crash se filtra por **registros completos** del paquete (un backtrace nativo no repite el nombre del proceso en cada línea); el main, línea a línea. Salida recortada a 50 000 caracteres. Sin coincidencias = `ok:true` con el detalle «sin líneas…» |
+| `tombstone` | `package` | Solo lectura y solo flota. El tombstone de caída nativa más reciente del paquete: escaneo de `/data/tombstones` del más nuevo al más viejo, el primero cuya cabecera nombra al paquete, recortado a 50 000 caracteres. Sin tombstone = `ok:true` avisándolo; si la identidad shell no puede ni listar el directorio, `ok:false` «sin acceso» — nunca un vacío fingido |
 
 Toda orden exige Shizuku vivo y concedido (salvo `ping`); sin él, el
 resultado es `ok:false` con el motivo. La ejecución pasa por comandos

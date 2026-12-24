@@ -548,6 +548,33 @@ class DeviceSession:
         result = await self.order_checked("screen_tree")
         return str(result.get("output") or "")
 
+    async def logcat(
+        self,
+        package: str,
+        buffer: str = "crash",
+        minutes: int | None = None,
+        lines: int | None = None,
+    ) -> str:
+        """Lectura acotada del log para diagnóstico de caídas.
+
+        La app filtra por el paquete (obligatorio, de la flota):
+        en el búfer crash por registros completos, en main línea a
+        línea. `minutes` acota la ventana de tiempo y `lines` el
+        número de líneas devueltas (la app aplica sus topes).
+        """
+        args: dict[str, str] = {"package": package, "buffer": buffer}
+        if minutes is not None:
+            args["minutes"] = str(minutes)
+        if lines is not None:
+            args["lines"] = str(lines)
+        result = await self.order_checked("logcat", args)
+        return str(result.get("output") or "")
+
+    async def tombstone(self, package: str) -> str:
+        """El tombstone de caída nativa más reciente del paquete."""
+        result = await self.order_checked("tombstone", {"package": package})
+        return str(result.get("output") or "")
+
 
 class VmTunnel:
     """Un puente vivo: oyente TCP local ⇄ frames bridge_* ⇄ el teléfono.

@@ -89,6 +89,15 @@ export const ARG_RULES: Readonly<Record<string, Readonly<Record<string, ArgRule>
     key: { type: "string", required: true, enum: ["back", "home", "recents"] },
   },
   screenshot: {},
+  logcat: {
+    package: FLEET_PACKAGE_ARG,
+    buffer: { type: "string", required: false, enum: ["crash", "main"] },
+    minutes: { type: "int", required: false, min: 1, max: 180 },
+    lines: { type: "int", required: false, min: 1, max: 500 },
+  },
+  tombstone: {
+    package: FLEET_PACKAGE_ARG,
+  },
 };
 
 function isIntLike(value: unknown): number | null {

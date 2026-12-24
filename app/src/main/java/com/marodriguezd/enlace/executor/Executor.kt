@@ -124,6 +124,8 @@ class Executor(
             OP_UNINSTALL -> checkUninstall(order)
             OP_INSTALL_FROM_PATH -> checkInstall(order)
             OP_SHELL -> checkShell(order)
+            OP_LOGCAT -> checkLogcat(order)
+            OP_TOMBSTONE -> checkTombstone(order)
             else -> "operación no implementada: ${order.op}"
         }
     }
@@ -170,6 +172,33 @@ class Executor(
         }
     }
 
+    private fun checkLogcat(order: Order): String? {
+        val pkg = order.args["package"]?.trim().orEmpty()
+        if (!isFleetPackage(pkg)) return "logcat: solo paquetes de la flota ($pkg)"
+        val buffer = logcatBuffer(order)
+        if (buffer !in LOGCAT_BUFFERS) {
+            return "búfer de logcat fuera de la lista: $buffer (hay: ${LOGCAT_BUFFERS.joinToString()})"
+        }
+        val lines = order.args["lines"]?.trim().orEmpty()
+        if (lines.isNotEmpty() && (lines.toIntOrNull() ?: -1) !in 1..MAX_LOG_LINES) {
+            return "lines fuera de rango (1–$MAX_LOG_LINES): $lines"
+        }
+        val minutes = order.args["minutes"]?.trim().orEmpty()
+        if (minutes.isNotEmpty() && (minutes.toIntOrNull() ?: -1) !in 1..MAX_LOG_MINUTES) {
+            return "minutes fuera de rango (1–$MAX_LOG_MINUTES): $minutes"
+        }
+        return null
+    }
+
+    private fun checkTombstone(order: Order): String? {
+        val pkg = order.args["package"]?.trim().orEmpty()
+        return if (!isFleetPackage(pkg)) {
+            "tombstone: solo paquetes de la flota ($pkg)"
+        } else {
+            null
+        }
+    }
+
     private fun dispatch(order: Order): OrderResult {
         // ping is the executor's proof of life and needs no privilege.
         if (order.op == OP_PING) {
@@ -199,6 +228,8 @@ class Executor(
             OP_UNINSTALL -> uninstall(order)
             OP_INSTALL_FROM_PATH -> installFromPath(order)
             OP_SHELL -> shell(order)
+            OP_LOGCAT -> logcat(order)
+            OP_TOMBSTONE -> tombstone(order)
             else -> OrderResult(order.id, false, "operación no implementada: ${order.op}")
         }
     }
@@ -345,6 +376,88 @@ class Executor(
         return runCommand(order, Commands.SHELL_CATALOG.getValue(name), "shell $name")
     }
 
+    private fun logcatBuffer(order: Order): String =
+        order.args["buffer"]?.trim().orEmpty().ifEmpty { "crash" }
+
+    /**
+     * Bounded crash-evidence read (24 Dec 2026, to unblock Aura's
+     * Vulkan-crash diagnosis): one named buffer, an optional time
+     * window, package filtering on the app side ([LogcatFilter])
+     * and a hard character cap on what crosses the channel. The
+     * read itself is logcat's dump mode under shell identity —
+     * read-only, and the package must be the fleet's.
+     */
+    private fun logcat(order: Order): OrderResult {
+        checkLogcat(order)?.let { return OrderResult(order.id, false, it) }
+        val pkg = order.args["package"]?.trim().orEmpty()
+        val buffer = logcatBuffer(order)
+        val lines = order.args["lines"]?.toIntOrNull() ?: DEFAULT_LOG_LINES
+        val minutes = order.args["minutes"]?.toIntOrNull()
+        val since = minutes?.let {
+            java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US)
+                .format(java.util.Date(System.currentTimeMillis() - it * 60_000L))
+        }
+        val result = runner.run(Commands.logcat(buffer, since))
+        if (result.timedOut) {
+            return OrderResult(order.id, false, "tiempo agotado leyendo logcat")
+        }
+        if (!result.ok) {
+            val output = (result.stdout + result.stderr).trim().take(MAX_OUTPUT_CHARS)
+            return OrderResult(order.id, false, "logcat falló (código ${result.exitCode})", output)
+        }
+        val filtered = LogcatFilter.filter(result.stdout, pkg, buffer, lines)
+        return if (filtered.isBlank()) {
+            val window = if (minutes != null) " en los últimos $minutes min" else ""
+            OrderResult(order.id, true, "sin líneas de $pkg en el búfer $buffer$window")
+        } else {
+            OrderResult(order.id, true, "logcat $buffer de $pkg", capLog(filtered))
+        }
+    }
+
+    private fun tombstone(order: Order): OrderResult {
+        checkTombstone(order)?.let { return OrderResult(order.id, false, it) }
+        val pkg = order.args["package"]?.trim().orEmpty()
+        val result = runner.run(Commands.latestTombstone(pkg))
+        val output = (result.stdout + result.stderr).trim()
+        if (result.timedOut) {
+            return OrderResult(order.id, false, "tiempo agotado leyendo tombstones")
+        }
+        if (!result.ok) {
+            return OrderResult(
+                order.id,
+                false,
+                "tombstone falló (código ${result.exitCode})",
+                output.take(MAX_OUTPUT_CHARS),
+            )
+        }
+        return when {
+            output.startsWith("SIN_ACCESO") -> OrderResult(
+                order.id,
+                false,
+                "sin acceso a /data/tombstones con la identidad shell",
+            )
+            output.startsWith("SIN_TOMBSTONE") -> OrderResult(
+                order.id,
+                true,
+                "sin tombstone reciente para $pkg",
+            )
+            else -> OrderResult(
+                order.id,
+                true,
+                "tombstone más reciente de $pkg",
+                capLog(output),
+            )
+        }
+    }
+
+    /** The evidence reads' hard cap: big, but always one frame. */
+    private fun capLog(text: String): String =
+        if (text.length <= MAX_LOG_CHARS) {
+            text
+        } else {
+            text.take(MAX_LOG_CHARS) + "\n…[recortado a $MAX_LOG_CHARS caracteres]"
+        }
+
     private fun runCommand(order: Order, argv: List<String>, okDetail: String): OrderResult {
         val result = runner.run(argv)
         val output = (result.stdout + result.stderr).trim().take(MAX_OUTPUT_CHARS)
@@ -370,6 +483,8 @@ class Executor(
         const val OP_UNINSTALL = "uninstall"
         const val OP_INSTALL_FROM_PATH = "install_from_path"
         const val OP_SHELL = "shell"
+        const val OP_LOGCAT = "logcat"
+        const val OP_TOMBSTONE = "tombstone"
         const val OP_SCREEN_TREE = "screen_tree"
         const val OP_TAP = "tap"
         const val OP_SWIPE = "swipe"
@@ -385,11 +500,19 @@ class Executor(
         val KNOWN_OPS = setOf(
             OP_LAUNCH_APP, OP_GRANT_PERMISSION, OP_REVOKE_PERMISSION,
             OP_UNINSTALL, OP_INSTALL_FROM_PATH, OP_SHELL,
+            OP_LOGCAT, OP_TOMBSTONE,
         ) + SCREEN_OPS
 
         const val MAX_COORDINATE = 20_000
         const val MAX_TYPE_CHARS = 500
         const val MAX_TREE_CHARS = 55_000
+
+        /** Bounds of the evidence reads (`logcat` / `tombstone`). */
+        const val MAX_LOG_CHARS = 50_000
+        const val MAX_LOG_LINES = 500
+        const val DEFAULT_LOG_LINES = 200
+        const val MAX_LOG_MINUTES = 180
+        val LOGCAT_BUFFERS = setOf("crash", "main")
 
         private val PACKAGE_REGEX = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")
         private val PERMISSION_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
