@@ -41,6 +41,14 @@ class Executor(
                 com.marodriguezd.enlace.accessibility.AccessibilityStatus.State.NOT_ENABLED
             }
         },
+    /**
+     * The device's real screen size (width to height), for the
+     * input-injection operations' range rail: their coordinates
+     * are validated against the real screen, not just the
+     * catalog's outer cap. Null when unknown (unit tests, or a
+     * device that cannot report it): the outer cap still applies.
+     */
+    private val screenSize: () -> Pair<Int, Int>? = { null },
 ) {
 
     fun execute(
@@ -126,6 +134,8 @@ class Executor(
             OP_SHELL -> checkShell(order)
             OP_LOGCAT -> checkLogcat(order)
             OP_TOMBSTONE -> checkTombstone(order)
+            OP_TAP_INPUT -> checkInputTap(order)
+            OP_SWIPE_INPUT -> checkInputSwipe(order)
             else -> "operación no implementada: ${order.op}"
         }
     }
@@ -199,6 +209,46 @@ class Executor(
         }
     }
 
+    /**
+     * One input-injection coordinate: the catalog's outer cap
+     * ([coordinate]) and, when the device reports its real screen
+     * size, inside the screen — the design's rail for `tap_input`
+     * and `swipe_input` (a coordinate the screen cannot show is a
+     * typo, not a target).
+     */
+    private fun inputCoordinate(order: Order, name: String, horizontal: Boolean): Int? {
+        val value = coordinate(order, name) ?: return null
+        val size = screenSize()
+        if (size != null) {
+            val limit = if (horizontal) size.first else size.second
+            if (value >= limit) return null
+        }
+        return value
+    }
+
+    private fun checkInputTap(order: Order): String? {
+        return if (
+            inputCoordinate(order, "x", horizontal = true) == null ||
+            inputCoordinate(order, "y", horizontal = false) == null
+        ) {
+            "coordenada no válida o fuera de pantalla"
+        } else {
+            null
+        }
+    }
+
+    private fun checkInputSwipe(order: Order): String? {
+        val coordsOk = listOf(
+            "x1" to true, "y1" to false, "x2" to true, "y2" to false,
+        ).all { (name, horizontal) -> inputCoordinate(order, name, horizontal) != null }
+        if (!coordsOk) return "coordenada no válida o fuera de pantalla"
+        val duration = order.args["durationMs"]?.toLongOrNull() ?: 300L
+        if (duration !in 50..5_000) {
+            return "durationMs fuera de rango (50–5000): $duration"
+        }
+        return null
+    }
+
     private fun dispatch(order: Order): OrderResult {
         // ping is the executor's proof of life and needs no privilege.
         if (order.op == OP_PING) {
@@ -230,6 +280,8 @@ class Executor(
             OP_SHELL -> shell(order)
             OP_LOGCAT -> logcat(order)
             OP_TOMBSTONE -> tombstone(order)
+            OP_TAP_INPUT -> tapInput(order)
+            OP_SWIPE_INPUT -> swipeInput(order)
             else -> OrderResult(order.id, false, "operación no implementada: ${order.op}")
         }
     }
@@ -450,6 +502,27 @@ class Executor(
         }
     }
 
+    private fun tapInput(order: Order): OrderResult {
+        checkInputTap(order)?.let { return OrderResult(order.id, false, it) }
+        val x = inputCoordinate(order, "x", horizontal = true)!!
+        val y = inputCoordinate(order, "y", horizontal = false)!!
+        return runCommand(order, Commands.inputTap(x, y), "toque input en ($x,$y)")
+    }
+
+    private fun swipeInput(order: Order): OrderResult {
+        checkInputSwipe(order)?.let { return OrderResult(order.id, false, it) }
+        val x1 = inputCoordinate(order, "x1", horizontal = true)!!
+        val y1 = inputCoordinate(order, "y1", horizontal = false)!!
+        val x2 = inputCoordinate(order, "x2", horizontal = true)!!
+        val y2 = inputCoordinate(order, "y2", horizontal = false)!!
+        val duration = order.args["durationMs"]?.toLongOrNull() ?: 300L
+        return runCommand(
+            order,
+            Commands.inputSwipe(x1, y1, x2, y2, duration),
+            "deslizamiento input ($x1,$y1)→($x2,$y2)",
+        )
+    }
+
     /** The evidence reads' hard cap: big, but always one frame. */
     private fun capLog(text: String): String =
         if (text.length <= MAX_LOG_CHARS) {
@@ -485,6 +558,8 @@ class Executor(
         const val OP_SHELL = "shell"
         const val OP_LOGCAT = "logcat"
         const val OP_TOMBSTONE = "tombstone"
+        const val OP_TAP_INPUT = "tap_input"
+        const val OP_SWIPE_INPUT = "swipe_input"
         const val OP_SCREEN_TREE = "screen_tree"
         const val OP_TAP = "tap"
         const val OP_SWIPE = "swipe"
@@ -500,7 +575,7 @@ class Executor(
         val KNOWN_OPS = setOf(
             OP_LAUNCH_APP, OP_GRANT_PERMISSION, OP_REVOKE_PERMISSION,
             OP_UNINSTALL, OP_INSTALL_FROM_PATH, OP_SHELL,
-            OP_LOGCAT, OP_TOMBSTONE,
+            OP_LOGCAT, OP_TOMBSTONE, OP_TAP_INPUT, OP_SWIPE_INPUT,
         ) + SCREEN_OPS
 
         const val MAX_COORDINATE = 20_000

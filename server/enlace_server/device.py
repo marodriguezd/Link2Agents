@@ -575,6 +575,36 @@ class DeviceSession:
         result = await self.order_checked("tombstone", {"package": package})
         return str(result.get("output") or "")
 
+    async def tap_input(self, x: int, y: int) -> dict:
+        """Toque por inyección shell (superficies del sistema).
+
+        La vía para el selector del sistema (DocumentsUI) y las
+        WebViews de SDK, donde el gesto de accesibilidad no
+        aterriza. En superficies de consentimiento, solo con el
+        OK expreso del dueño en el momento (condición escrita en
+        el catálogo).
+        """
+        return await self.order_checked(
+            "tap_input", {"x": str(x), "y": str(y)}
+        )
+
+    async def swipe_input(
+        self,
+        x1: int,
+        y1: int,
+        x2: int,
+        y2: int,
+        duration_ms: int | None = None,
+    ) -> dict:
+        """Deslizamiento por inyección shell; la misma vía y la
+        misma condición de consentimiento que `tap_input`."""
+        args: dict[str, str] = {
+            "x1": str(x1), "y1": str(y1), "x2": str(x2), "y2": str(y2),
+        }
+        if duration_ms is not None:
+            args["durationMs"] = str(duration_ms)
+        return await self.order_checked("swipe_input", args)
+
 
 class VmTunnel:
     """Un puente vivo: oyente TCP local ⇄ frames bridge_* ⇄ el teléfono.

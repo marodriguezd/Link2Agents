@@ -44,6 +44,24 @@ object Commands {
     fun uninstall(packageName: String): List<String> =
         listOf("pm", "uninstall", packageName)
 
+    /**
+     * Input injection at InputManager level, for the `tap_input`
+     * operation: reaches windows the accessibility gesture cannot
+     * land on (the system picker, SDK WebViews). Coordinates are
+     * validated against the device's real screen size by the
+     * executor before this argv is built.
+     */
+    fun inputTap(x: Int, y: Int): List<String> =
+        listOf("input", "tap", x.toString(), y.toString())
+
+    /** The swipe of the same injection route (`swipe_input`). */
+    fun inputSwipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): List<String> =
+        listOf(
+            "input", "swipe",
+            x1.toString(), y1.toString(), x2.toString(), y2.toString(),
+            durationMs.toString(),
+        )
+
     fun installFromPath(path: String): List<String> =
         listOf("pm", "install", "-r", path)
 

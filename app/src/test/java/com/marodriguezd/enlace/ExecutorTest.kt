@@ -34,6 +34,7 @@ class ExecutorTest {
         shizuku: Boolean = true,
         historyFile: File = File(tmp.root, "history.jsonl"),
         apkStager: (String) -> String? = { null },
+        screenSize: Pair<Int, Int>? = null,
     ): Executor = Executor(
         runner = runner,
         history = OperationHistory(historyFile),
@@ -41,6 +42,7 @@ class ExecutorTest {
         launchComponentResolver = { pkg -> "$pkg/.MainActivity" },
         installAllowedDirs = { listOf("/cache/enlace", "/data/local/tmp/enlace") },
         apkStager = apkStager,
+        screenSize = { screenSize },
     )
 
     @Test
@@ -441,6 +443,83 @@ class ExecutorTest {
         )
         assertFalse(denied.ok)
         assertTrue(denied.detail.contains("sin acceso"))
+    }
+
+    @Test
+    fun `tap input injects through the shell route`() {
+        val runner = FakeRunner()
+        val result = executor(runner, screenSize = 1080 to 2400).execute(
+            order(Executor.OP_TAP_INPUT, "x" to "540", "y" to "1200"),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+        assertEquals(listOf("input", "tap", "540", "1200"), runner.commands.single())
+    }
+
+    @Test
+    fun `tap input rejects coordinates outside the real screen`() {
+        val runner = FakeRunner()
+        val exec = executor(runner, screenSize = 1080 to 2400)
+        val edge = exec.execute(
+            order(Executor.OP_TAP_INPUT, "x" to "1080", "y" to "100"),
+            "AgentVM",
+        )
+        assertFalse(edge.ok)
+        assertTrue(edge.detail.contains("fuera de pantalla"))
+        val tall = exec.execute(
+            order(Executor.OP_TAP_INPUT, "x" to "100", "y" to "2400"),
+            "AgentVM",
+        )
+        assertFalse(tall.ok)
+        assertTrue(runner.commands.isEmpty())
+        assertTrue(
+            exec.validate(order(Executor.OP_TAP_INPUT, "x" to "1080", "y" to "0")) != null,
+        )
+    }
+
+    @Test
+    fun `tap input without a known screen size keeps the catalog cap`() {
+        val runner = FakeRunner()
+        val exec = executor(runner)
+        val ok = exec.execute(
+            order(Executor.OP_TAP_INPUT, "x" to "20000", "y" to "20000"),
+            "AgentVM",
+        )
+        assertTrue(ok.ok)
+        val over = exec.execute(
+            order(Executor.OP_TAP_INPUT, "x" to "20001", "y" to "0"),
+            "AgentVM",
+        )
+        assertFalse(over.ok)
+    }
+
+    @Test
+    fun `swipe input injects with its duration and validates the range`() {
+        val runner = FakeRunner()
+        val exec = executor(runner, screenSize = 1080 to 2400)
+        val result = exec.execute(
+            order(
+                Executor.OP_SWIPE_INPUT,
+                "x1" to "100", "y1" to "2000", "x2" to "100", "y2" to "500",
+                "durationMs" to "450",
+            ),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+        assertEquals(
+            listOf("input", "swipe", "100", "2000", "100", "500", "450"),
+            runner.commands.single(),
+        )
+        val badDuration = exec.execute(
+            order(
+                Executor.OP_SWIPE_INPUT,
+                "x1" to "0", "y1" to "0", "x2" to "10", "y2" to "10",
+                "durationMs" to "10",
+            ),
+            "AgentVM",
+        )
+        assertFalse(badDuration.ok)
+        assertTrue(badDuration.detail.contains("durationMs"))
     }
 
     @Test
