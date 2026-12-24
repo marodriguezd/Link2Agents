@@ -83,6 +83,8 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   type_text: { text: "hola" },
   press_key: { key: "back" },
   screenshot: {},
+  logcat: { package: "com.marodriguezd.aura" },
+  tombstone: { package: "com.marodriguezd.aura" },
 };
 
 test("el conjunto de operaciones del SDK es idéntico al catálogo", () => {

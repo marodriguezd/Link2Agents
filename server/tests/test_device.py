@@ -29,6 +29,7 @@ KNOWN_OPS = {
     "ping", "launch_app", "grant_permission", "revoke_permission",
     "uninstall", "install_from_path", "shell", "screen_tree", "tap",
     "swipe", "type_text", "press_key", "screenshot",
+    "logcat", "tombstone",
 }
 
 # The fake's mirror of the bridge catalog (ops/catalog.json
@@ -282,6 +283,19 @@ class FakeApp:
             }
         if op == "screen_tree":
             return {"ok": True, "detail": "árbol", "output": "- FrameLayout"}
+        if op == "logcat":
+            return {
+                "ok": True,
+                "detail": f"logcat {args.get('buffer', 'crash')} de {args['package']}",
+                "output": "F libc: Fatal signal 6 (SIGABRT) en com.marodriguezd.aura",
+            }
+        if op == "tombstone":
+            return {
+                "ok": True,
+                "detail": f"tombstone más reciente de {args['package']}",
+                "output": "== /data/tombstones/tombstone_03 ==\n"
+                "Cmdline: com.marodriguezd.aura",
+            }
         if op in KNOWN_OPS:
             return {"ok": True, "detail": "ok (fake)"}
         return {"ok": False, "detail": "fuera de la lista cerrada"}
@@ -489,6 +503,19 @@ def test_screen_tree_output():
         async with DeviceSession(config, TOKEN) as device:
             tree = await device.screen_tree()
         assert "FrameLayout" in tree
+
+    run_with_app(app, scenario)
+
+
+def test_logcat_and_tombstone_wrappers():
+    app = FakeApp()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            crash = await device.logcat("com.marodriguezd.aura", minutes=30)
+            stone = await device.tombstone("com.marodriguezd.aura")
+        assert "SIGABRT" in crash
+        assert "Cmdline: com.marodriguezd.aura" in stone
 
     run_with_app(app, scenario)
 

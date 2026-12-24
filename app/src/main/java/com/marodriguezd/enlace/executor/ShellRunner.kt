@@ -63,6 +63,51 @@ object Commands {
     fun vmServiceLog(pid: Int): List<String> =
         listOf("logcat", "-d", "--pid", pid.toString())
 
+    /**
+     * Bounded logcat read for the `logcat` operation: dump mode
+     * (never follows), one named buffer, threadtime format. The
+     * optional since timestamp (logcat's own `MM-DD HH:mm:ss.SSS`
+     * form) bounds the window; the caller filters by package. The
+     * buffer name is validated against the closed enum before this
+     * is built, so it is safe as a bare argv element.
+     */
+    fun logcat(buffer: String, since: String?): List<String> = buildList {
+        add("logcat")
+        add("-d")
+        add("-b")
+        add(buffer)
+        add("-v")
+        add("threadtime")
+        if (since != null) {
+            add("-t")
+            add(since)
+        }
+    }
+
+    /**
+     * The newest native-crash tombstone of one package, for the
+     * `tombstone` operation: scans /data/tombstones newest first
+     * and prints the first whose head names the package
+     * (fixed-string match), bounded in bytes. Prints SIN_TOMBSTONE
+     * when none matches and SIN_ACCESO when the directory cannot
+     * even be listed with shell identity — a silent empty would
+     * fake «no crash» where the truth is «cannot look». The
+     * package arrives as $1 (already validated against the strict
+     * package pattern), never interpolated into the script.
+     */
+    fun latestTombstone(packageName: String): List<String> = listOf(
+        "sh",
+        "-c",
+        "ls /data/tombstones/ >/dev/null 2>&1 || { echo SIN_ACCESO; exit 0; }; " +
+            "for f in \$(ls -t /data/tombstones/tombstone_* 2>/dev/null); do " +
+            "case \"\$f\" in *.pb) continue;; esac; " +
+            "if head -c 8192 \"\$f\" 2>/dev/null | grep -qF \"\$1\"; then " +
+            "echo \"== \$f ==\"; head -c 60000 \"\$f\"; exit 0; fi; done; " +
+            "echo SIN_TOMBSTONE",
+        "sh",
+        packageName,
+    )
+
     /** The named shell catalog: name → argv. No free-form shell in v1. */
     val SHELL_CATALOG: Map<String, List<String>> = mapOf(
         "device_info" to listOf(

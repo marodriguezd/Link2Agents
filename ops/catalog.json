@@ -212,6 +212,54 @@
    "gate": "accessibility",
    "name": "screenshot",
    "result": "download"
+  },
+  {
+   "args": {
+    "buffer": {
+     "enum": [
+      "crash",
+      "main"
+     ],
+     "required": false,
+     "type": "string"
+    },
+    "lines": {
+     "max": 500,
+     "min": 1,
+     "required": false,
+     "type": "int"
+    },
+    "minutes": {
+     "max": 180,
+     "min": 1,
+     "required": false,
+     "type": "int"
+    },
+    "package": {
+     "fleet": true,
+     "pattern": "package",
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "shizuku",
+   "name": "logcat",
+   "note": "Lectura acotada y de solo lectura del log del sistema para diagnóstico de caídas: un búfer con nombre (crash por defecto), ventana de tiempo opcional (minutes, máx 180) y tope de líneas devueltas (lines, máx 500; el búfer crash se filtra por registros completos del paquete, el main línea a línea). La salida total se recorta a 50000 caracteres. Nada de volcado ilimitado ni de otros paquetes: package es obligatorio y de la flota.",
+   "result": "text"
+  },
+  {
+   "args": {
+    "package": {
+     "fleet": true,
+     "pattern": "package",
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "shizuku",
+   "name": "tombstone",
+   "note": "El tombstone de caída nativa más reciente del paquete (solo lectura): escaneo de /data/tombstones del más nuevo al más viejo, el primero cuya cabecera nombra al paquete, recortado a 50000 caracteres. Si la identidad shell no puede listar el directorio, la op lo dice (sin acceso) en vez de fingir un vacío.",
+   "result": "text"
   }
  ],
  "ownPackage": "com.marodriguezd.enlace",

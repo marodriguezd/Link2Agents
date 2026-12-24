@@ -307,6 +307,143 @@ class ExecutorTest {
     }
 
     @Test
+    fun `logcat rejects packages outside the fleet`() {
+        val runner = FakeRunner()
+        val exec = executor(runner)
+        val result = exec.execute(
+            order(Executor.OP_LOGCAT, "package" to "com.example.otra"),
+            "AgentVM",
+        )
+        assertFalse(result.ok)
+        assertTrue(result.detail.contains("flota"))
+        assertTrue(runner.commands.isEmpty())
+        assertTrue(
+            exec.validate(order(Executor.OP_LOGCAT, "package" to "com.example.otra")) != null,
+        )
+    }
+
+    @Test
+    fun `logcat rejects a buffer outside the enum and out-of-range bounds`() {
+        val exec = executor(FakeRunner())
+        assertTrue(
+            exec.validate(
+                order(
+                    Executor.OP_LOGCAT,
+                    "package" to "com.marodriguezd.aura",
+                    "buffer" to "radio",
+                ),
+            ) != null,
+        )
+        assertTrue(
+            exec.validate(
+                order(
+                    Executor.OP_LOGCAT,
+                    "package" to "com.marodriguezd.aura",
+                    "lines" to "501",
+                ),
+            ) != null,
+        )
+        assertTrue(
+            exec.validate(
+                order(
+                    Executor.OP_LOGCAT,
+                    "package" to "com.marodriguezd.aura",
+                    "minutes" to "181",
+                ),
+            ) != null,
+        )
+        assertEquals(
+            null,
+            exec.validate(
+                order(
+                    Executor.OP_LOGCAT,
+                    "package" to "com.marodriguezd.aura",
+                    "buffer" to "main",
+                    "lines" to "500",
+                    "minutes" to "180",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `logcat crash keeps the whole record of the fleet package only`() {
+        val dump = """
+            --------- beginning of crash
+            12-24 03:00:00.000  1000  1000 F libc: Fatal signal 11 (SIGSEGV), code 1, fault addr 0x0 in tid 1000 (com.otra.app), pid 1000 (com.otra.app)
+            #00 pc 0000000000000000  /data/app/com.otra.app/lib.so
+            --------- beginning of crash
+            12-24 04:00:00.000  2000  2000 F libc: Fatal signal 6 (SIGABRT), code -1 in tid 2000 (com.marodriguezd.aura), pid 2000 (com.marodriguezd.aura)
+            #00 pc 0000000000001111  /data/app/com.marodriguezd.aura/libaura_llm.so
+            #01 pc 0000000000002222  /data/app/com.marodriguezd.aura/libaura_llm.so (sin nombre de paquete en este frame)
+        """.trimIndent()
+        val runner = FakeRunner(ShellResult(0, dump, ""))
+        val result = executor(runner).execute(
+            order(Executor.OP_LOGCAT, "package" to "com.marodriguezd.aura"),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+        assertEquals(
+            listOf("logcat", "-d", "-b", "crash", "-v", "threadtime"),
+            runner.commands.single(),
+        )
+        assertTrue(result.output.contains("SIGABRT"))
+        assertTrue(result.output.contains("sin nombre de paquete en este frame"))
+        assertFalse(result.output.contains("com.otra.app"))
+    }
+
+    @Test
+    fun `logcat with minutes passes a since timestamp to logcat`() {
+        val runner = FakeRunner(ShellResult(0, "", ""))
+        val result = executor(runner).execute(
+            order(
+                Executor.OP_LOGCAT,
+                "package" to "com.marodriguezd.aura",
+                "minutes" to "30",
+            ),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+        assertTrue(result.detail.contains("sin líneas"))
+        val argv = runner.commands.single()
+        assertEquals("logcat", argv[0])
+        assertEquals("-t", argv[argv.size - 2])
+    }
+
+    @Test
+    fun `tombstone returns the found tombstone and passes the package as an argument`() {
+        val stone = "== /data/tombstones/tombstone_03 ==\n" +
+            "Cmdline: com.marodriguezd.aura\npid: 2000, tid: 2000, name: com.marodriguezd.aura\n"
+        val runner = FakeRunner(ShellResult(0, stone, ""))
+        val result = executor(runner).execute(
+            order(Executor.OP_TOMBSTONE, "package" to "com.marodriguezd.aura"),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+        assertTrue(result.output.contains("Cmdline: com.marodriguezd.aura"))
+        val argv = runner.commands.single()
+        assertEquals("sh", argv[0])
+        assertEquals("-c", argv[1])
+        assertEquals("com.marodriguezd.aura", argv.last())
+    }
+
+    @Test
+    fun `tombstone distinguishes no tombstone from no access`() {
+        val none = executor(FakeRunner(ShellResult(0, "SIN_TOMBSTONE", ""))).execute(
+            order(Executor.OP_TOMBSTONE, "package" to "com.marodriguezd.aura"),
+            "AgentVM",
+        )
+        assertTrue(none.ok)
+        assertTrue(none.detail.contains("sin tombstone"))
+        val denied = executor(FakeRunner(ShellResult(0, "SIN_ACCESO", ""))).execute(
+            order(Executor.OP_TOMBSTONE, "package" to "com.marodriguezd.aura"),
+            "AgentVM",
+        )
+        assertFalse(denied.ok)
+        assertTrue(denied.detail.contains("sin acceso"))
+    }
+
+    @Test
     fun `order frames parse and malformed ones do not`() {
         val parsed = Order.parse(
             JSONObject("""{"type":"order","id":"x1","op":"ping","args":{}}"""),
