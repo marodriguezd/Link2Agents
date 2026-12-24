@@ -15,3 +15,10 @@ keystore.properties
 # Servidor (Python/uv)
 server/.venv/
 __pycache__/
+
+# Gauntlet log (fleet logging deployment): local runs leave it in
+# the worktree; CI uploads it as an artifact. Never committed.
+gauntlet.log
+
+# Screenshot downloads land here when a session runs from server/
+/server/captura.jpg

@@ -40,3 +40,13 @@ jobs:
           test -d "$ANDROID_HOME/platforms/android-37.2"
       - name: Gauntlet
         run: scripts/gauntlet.sh
+      # The gauntlet's phases stay in the one command above (same
+      # checks, order and verdict); only its log becomes visible:
+      # uploaded always, also — especially — when the gauntlet fails.
+      - name: Gauntlet log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gauntlet-log
+          path: gauntlet.log
+          if-no-files-found: ignore
