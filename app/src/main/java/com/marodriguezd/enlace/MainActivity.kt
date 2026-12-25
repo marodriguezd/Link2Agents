@@ -196,7 +196,20 @@ private fun MainScreen(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Estado", style = MaterialTheme.typography.titleMedium)
                 Text("Servicio: ${if (serviceState.running) "activo" else "detenido"}")
-                Text("Oyente: ${serviceState.listenerState} — ${serviceState.listenerDetail}")
+                Text(
+                    "Oyente: ${serviceState.listenerState} — ${serviceState.listenerDetail}",
+                    // Piece B: «sin Tailscale» is an owner warning, not
+                    // one more status line — error color, like the
+                    // accessibility warnings below.
+                    color = if (
+                        serviceState.listenerState ==
+                        com.marodriguezd.enlace.channel.ListenerState.NO_TAILNET
+                    ) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        androidx.compose.ui.graphics.Color.Unspecified
+                    },
+                )
                 Text(
                     "Contrapartes conectadas: " +
                         serviceState.connectedCounterparts.ifEmpty { listOf("ninguna") }

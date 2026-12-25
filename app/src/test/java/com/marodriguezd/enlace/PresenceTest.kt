@@ -21,6 +21,7 @@ class PresenceTest {
                     foregroundApp = "com.marodriguezd.enlace",
                     shizukuPresent = true,
                     shizukuPackage = "moe.shizuku.privileged.api",
+                    accessibility = "enabled_not_connected",
                 ),
                 deviceModel = "Nothing A059",
                 appVersion = "0.1.0",
@@ -34,6 +35,7 @@ class PresenceTest {
         assertEquals("com.marodriguezd.enlace", json.getString("foregroundApp"))
         assertTrue(json.getBoolean("shizukuPresent"))
         assertEquals("moe.shizuku.privileged.api", json.getString("shizukuPackage"))
+        assertEquals("enabled_not_connected", json.getString("accessibility"))
     }
 
     @Test

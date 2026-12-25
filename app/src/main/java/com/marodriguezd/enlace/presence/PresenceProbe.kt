@@ -21,6 +21,9 @@ class PresenceProbe(private val context: Context) {
         shizukuPresent = shizukuPackage() != null,
         shizukuPackage = shizukuPackage(),
         shizukuGranted = com.marodriguezd.enlace.config.ShizukuGate.isReady(),
+        accessibility = com.marodriguezd.enlace.accessibility.AccessibilityStatus.wireName(
+            com.marodriguezd.enlace.accessibility.AccessibilityStatus.current(context),
+        ),
     )
 
     private fun batteryIntent(): Intent? =

@@ -22,6 +22,16 @@ class AccessibilityStatusTest {
     private val other = "com.example.otro/com.example.otro.SuServicio"
 
     @Test
+    fun `wire names are the stable snake case of each state`() {
+        assertEquals("connected", AccessibilityStatus.wireName(State.CONNECTED))
+        assertEquals(
+            "enabled_not_connected",
+            AccessibilityStatus.wireName(State.ENABLED_NOT_CONNECTED),
+        )
+        assertEquals("not_enabled", AccessibilityStatus.wireName(State.NOT_ENABLED))
+    }
+
+    @Test
     fun `connected wins over every setting`() {
         assertEquals(State.CONNECTED, AccessibilityStatus.evaluate(true, null, false))
         assertEquals(State.CONNECTED, AccessibilityStatus.evaluate(true, ours, true))

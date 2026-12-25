@@ -305,7 +305,8 @@ class EnlaceService : Service() {
                 }
                 setListenerState(
                     ListenerState.NO_TAILNET,
-                    "Sin dirección Tailscale: modo presencia local",
+                    "Tailscale no está activo: el canal no puede escuchar. " +
+                        "Activa Tailscale en este teléfono y el oyente se restaura solo.",
                 )
             }
             activeListener.boundAddress != address -> {
