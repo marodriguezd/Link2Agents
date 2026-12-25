@@ -98,6 +98,17 @@ export const ARG_RULES: Readonly<Record<string, Readonly<Record<string, ArgRule>
   tombstone: {
     package: FLEET_PACKAGE_ARG,
   },
+  tap_input: {
+    x: COORDINATE_ARG,
+    y: COORDINATE_ARG,
+  },
+  swipe_input: {
+    x1: COORDINATE_ARG,
+    y1: COORDINATE_ARG,
+    x2: COORDINATE_ARG,
+    y2: COORDINATE_ARG,
+    durationMs: { type: "int", required: false, min: 50, max: 5000 },
+  },
 };
 
 function isIntLike(value: unknown): number | null {

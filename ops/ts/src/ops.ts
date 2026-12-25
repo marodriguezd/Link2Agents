@@ -40,7 +40,9 @@ export type OpName =
   | "press_key"
   | "screenshot"
   | "logcat"
-  | "tombstone";
+  | "tombstone"
+  | "tap_input"
+  | "swipe_input";
 
 export interface Command<A extends Record<string, unknown> = Record<string, unknown>> {
   readonly op: OpName;
@@ -90,6 +92,8 @@ export type LogcatArgs = {
 export type TombstoneArgs = {
   package: string;
 };
+export type TapInputArgs = TapArgs;
+export type SwipeInputArgs = SwipeArgs;
 
 export function ping(): Command<EmptyArgs> {
   return { op: "ping", args: {} };
@@ -163,8 +167,18 @@ export function tombstone(args: TombstoneArgs): Command<TombstoneArgs> {
   return { op: "tombstone", args };
 }
 
+export function tapInput(args: TapInputArgs): Command<TapInputArgs> {
+  assertValidCommand("tap_input", args);
+  return { op: "tap_input", args };
+}
+
+export function swipeInput(args: SwipeInputArgs): Command<SwipeInputArgs> {
+  assertValidCommand("swipe_input", args);
+  return { op: "swipe_input", args };
+}
+
 /**
- * Registro op → constructor, con las 15 operaciones del catálogo.
+ * Registro op → constructor, con las 17 operaciones del catálogo.
  * El chequeo de deriva (scripts/check-catalog.py) y el test de
  * conformidad leen este conjunto: debe ser idéntico al catálogo.
  */
@@ -184,6 +198,8 @@ export const BUILDERS = {
   screenshot: () => screenshot(),
   logcat: (args: LogcatArgs) => logcat(args),
   tombstone: (args: TombstoneArgs) => tombstone(args),
+  tap_input: (args: TapInputArgs) => tapInput(args),
+  swipe_input: (args: SwipeInputArgs) => swipeInput(args),
 } as const satisfies Record<OpName, unknown>;
 
 export const OP_NAMES = Object.keys(BUILDERS) as OpName[];

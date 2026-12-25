@@ -29,7 +29,7 @@ KNOWN_OPS = {
     "ping", "launch_app", "grant_permission", "revoke_permission",
     "uninstall", "install_from_path", "shell", "screen_tree", "tap",
     "swipe", "type_text", "press_key", "screenshot",
-    "logcat", "tombstone",
+    "logcat", "tombstone", "tap_input", "swipe_input",
 }
 
 # The fake's mirror of the bridge catalog (ops/catalog.json
@@ -44,6 +44,7 @@ class FakeApp:
         self.uploaded: dict[str, bytes] = {}
         self.installed: list[str] = []
         self.launched: list[str] = []
+        self.input_events: list[tuple] = []
         # Upload mirror: seqs whose first ack is swallowed, to prove
         # the client resends and the receiver re-acks idempotently.
         self.drop_chunk_acks: set[int] = set()
@@ -296,6 +297,15 @@ class FakeApp:
                 "output": "== /data/tombstones/tombstone_03 ==\n"
                 "Cmdline: com.marodriguezd.aura",
             }
+        if op == "tap_input":
+            self.input_events.append(("tap", int(args["x"]), int(args["y"])))
+            return {"ok": True, "detail": "toque input"}
+        if op == "swipe_input":
+            self.input_events.append((
+                "swipe", int(args["x1"]), int(args["y1"]),
+                int(args["x2"]), int(args["y2"]),
+            ))
+            return {"ok": True, "detail": "deslizamiento input"}
         if op in KNOWN_OPS:
             return {"ok": True, "detail": "ok (fake)"}
         return {"ok": False, "detail": "fuera de la lista cerrada"}
@@ -516,6 +526,21 @@ def test_logcat_and_tombstone_wrappers():
             stone = await device.tombstone("com.marodriguezd.aura")
         assert "SIGABRT" in crash
         assert "Cmdline: com.marodriguezd.aura" in stone
+
+    run_with_app(app, scenario)
+
+
+def test_input_injection_wrappers():
+    app = FakeApp()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            await device.tap_input(540, 1200)
+            await device.swipe_input(100, 2000, 100, 500, duration_ms=450)
+        assert app.input_events == [
+            ("tap", 540, 1200),
+            ("swipe", 100, 2000, 100, 500),
+        ]
 
     run_with_app(app, scenario)
 

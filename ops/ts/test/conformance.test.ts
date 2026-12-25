@@ -85,6 +85,8 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   screenshot: {},
   logcat: { package: "com.marodriguezd.aura" },
   tombstone: { package: "com.marodriguezd.aura" },
+  tap_input: { x: 100, y: 200 },
+  swipe_input: { x1: 0, y1: 100, x2: 500, y2: 100 },
 };
 
 test("el conjunto de operaciones del SDK es idéntico al catálogo", () => {

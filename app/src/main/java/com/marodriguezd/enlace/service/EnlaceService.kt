@@ -92,6 +92,12 @@ class EnlaceService : Service() {
             screenState = {
                 com.marodriguezd.enlace.accessibility.AccessibilityStatus.current(this)
             },
+            screenSize = {
+                runCatching {
+                    val metrics = resources.displayMetrics
+                    metrics.widthPixels to metrics.heightPixels
+                }.getOrNull()
+            },
             apkStager = { path -> shellRunner.stageApk(java.io.File(path)) },
         )
         val orders = Executors.newSingleThreadScheduledExecutor()
