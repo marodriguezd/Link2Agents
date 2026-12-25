@@ -75,7 +75,8 @@ contenido que el latido del diseño original, con el tipo cambiado:
   "foregroundApp": "com.marodriguezd.enlace",
   "shizukuPresent": true,
   "shizukuPackage": "moe.shizuku.privileged.api",
-  "shizukuGranted": true
+  "shizukuGranted": true,
+  "accessibility": "enabled_not_connected"
 }
 ```
 
@@ -83,6 +84,14 @@ contenido que el latido del diseño original, con el tipo cambiado:
 `shizukuPackage` se omite si Shizuku no está instalado. En F1 la
 detección de Shizuku es de **presencia** (paquete instalado); el enlace
 con su binder es F2.
+
+`accessibility` es el estado del servicio de accesibilidad tal como
+lo ve la app: `connected`, `enabled_not_connected` (activado en
+Ajustes pero no vinculado — tras un cierre el sistema no lo
+revincula solo; el remedio es desactivarlo y volver a activarlo) o
+`not_enabled`. El registro de presencia del lado agente lo refleja
+en `presence.json`: es la señal que permite ver ese estado sin
+mirar la pantalla del teléfono.
 
 El agente puede pedir la presencia en cualquier momento con
 `{"type":"presence_request"}` y la app responde con un frame de

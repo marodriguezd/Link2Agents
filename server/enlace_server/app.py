@@ -61,6 +61,7 @@ class PresenceRegistry:
                 "foregroundApp": frame.get("foregroundApp"),
                 "shizukuPresent": frame.get("shizukuPresent"),
                 "shizukuPackage": frame.get("shizukuPackage"),
+                "accessibility": frame.get("accessibility"),
                 "lastHeartbeatMs": at_ms,
                 "connected": True,
                 "silent": False,

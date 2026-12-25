@@ -28,6 +28,17 @@ object AccessibilityStatus {
     const val SERVICE_CLASS = "com.marodriguezd.enlace.accessibility.EnlaceAccessibilityService"
     const val SERVICE_PACKAGE = "com.marodriguezd.enlace"
 
+    /**
+     * The state's name on the wire (presence frame, piece A of the
+     * status warnings): stable snake_case the agent side reads
+     * from presence.json without opening the phone's screen.
+     */
+    fun wireName(state: State): String = when (state) {
+        State.CONNECTED -> "connected"
+        State.ENABLED_NOT_CONNECTED -> "enabled_not_connected"
+        State.NOT_ENABLED -> "not_enabled"
+    }
+
     /** Pure evaluation, unit-tested on the JVM. */
     fun evaluate(
         connected: Boolean,

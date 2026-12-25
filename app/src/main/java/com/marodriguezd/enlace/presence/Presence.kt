@@ -15,6 +15,14 @@ data class PresenceSnapshot(
     val shizukuPackage: String?,
     /** True when the Shizuku server is alive AND has granted Enlace its permission (F2). */
     val shizukuGranted: Boolean = false,
+    /**
+     * The accessibility service's state, as the wire name of
+     * `AccessibilityStatus` (`connected`, `enabled_not_connected`,
+     * `not_enabled`) — piece A of the status warnings: the agent
+     * reads it from presence.json instead of needing the phone's
+     * screen to know the service is enabled but not bound.
+     */
+    val accessibility: String = "not_enabled",
 )
 
 /** Builds the presence frame of the channel protocol (see docs/PROTOCOL.md). */
@@ -43,6 +51,7 @@ object Presence {
             json.put("shizukuPackage", snapshot.shizukuPackage)
         }
         json.put("shizukuGranted", snapshot.shizukuGranted)
+        json.put("accessibility", snapshot.accessibility)
         json.put("queueDepth", queueDepth)
         return json.toString()
     }
