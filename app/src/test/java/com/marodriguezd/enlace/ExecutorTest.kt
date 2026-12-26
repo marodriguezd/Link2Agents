@@ -29,8 +29,21 @@ class ExecutorTest {
         }
     }
 
+    private class FailAfterRunner(private val failOnCall: Int) : ShellRunner {
+        val commands = mutableListOf<List<String>>()
+
+        override fun run(argv: List<String>, timeoutMs: Long): ShellResult {
+            commands += argv
+            return if (commands.size >= failOnCall) {
+                ShellResult(1, "", "boom")
+            } else {
+                ShellResult(0, "", "")
+            }
+        }
+    }
+
     private fun executor(
-        runner: FakeRunner,
+        runner: ShellRunner,
         shizuku: Boolean = true,
         historyFile: File = File(tmp.root, "history.jsonl"),
         apkStager: (String) -> String? = { null },
@@ -520,6 +533,89 @@ class ExecutorTest {
         )
         assertFalse(badDuration.ok)
         assertTrue(badDuration.detail.contains("durationMs"))
+    }
+
+    @Test
+    fun `input sequence runs its steps in order and skips the capture when told`() {
+        val runner = FakeRunner()
+        val exec = executor(runner, screenSize = 1080 to 2400)
+        val result = exec.execute(
+            order(
+                Executor.OP_INPUT_SEQUENCE,
+                "steps" to """[
+                    {"do":"tap_input","x":540,"y":1200},
+                    {"do":"wait","ms":0},
+                    {"do":"swipe_input","x1":540,"y1":1800,"x2":540,"y2":600,"durationMs":250}
+                ]""",
+                "capture" to "false",
+            ),
+            "AgentVM",
+        )
+        assertTrue(result.detail, result.ok)
+        assertTrue(result.detail.contains("3 pasos"))
+        assertEquals(
+            listOf(
+                listOf("input", "tap", "540", "1200"),
+                listOf("input", "swipe", "540", "1800", "540", "600", "250"),
+            ),
+            runner.commands,
+        )
+    }
+
+    @Test
+    fun `input sequence stops at the first failing step`() {
+        val runner = FailAfterRunner(failOnCall = 2)
+        val exec = executor(runner, screenSize = 1080 to 2400)
+        val result = exec.execute(
+            order(
+                Executor.OP_INPUT_SEQUENCE,
+                "steps" to """[
+                    {"do":"tap_input","x":100,"y":100},
+                    {"do":"tap_input","x":200,"y":200},
+                    {"do":"tap_input","x":300,"y":300}
+                ]""",
+            ),
+            "AgentVM",
+        )
+        assertFalse(result.ok)
+        assertTrue(result.detail.contains("paso 2 de 3"))
+        assertTrue(result.detail.contains("Completados: 1"))
+        // El tercer toque nunca se intentó.
+        assertEquals(2, runner.commands.size)
+    }
+
+    @Test
+    fun `input sequence validates steps against the real screen before running`() {
+        val runner = FakeRunner()
+        val exec = executor(runner, screenSize = 1080 to 2400)
+        val offScreen = order(
+            Executor.OP_INPUT_SEQUENCE,
+            "steps" to """[{"do":"tap_input","x":1080,"y":100}]""",
+        )
+        assertTrue(exec.validate(offScreen) != null)
+        val result = exec.execute(offScreen, "AgentVM")
+        assertFalse(result.ok)
+        assertTrue(runner.commands.isEmpty())
+        val badCapture = order(
+            Executor.OP_INPUT_SEQUENCE,
+            "steps" to """[{"do":"wait","ms":0}]""",
+            "capture" to "quiza",
+        )
+        assertTrue(exec.validate(badCapture) != null)
+    }
+
+    @Test
+    fun `input sequence without an available capture still succeeds`() {
+        val runner = FakeRunner()
+        val result = executor(runner).execute(
+            order(
+                Executor.OP_INPUT_SEQUENCE,
+                "steps" to """[{"do":"tap_input","x":100,"y":100}]""",
+            ),
+            "AgentVM",
+        )
+        assertTrue(result.detail, result.ok)
+        assertTrue(result.detail.contains("sin captura final"))
     }
 
     @Test

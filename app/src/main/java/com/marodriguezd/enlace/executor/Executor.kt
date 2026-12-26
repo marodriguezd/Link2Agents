@@ -136,6 +136,7 @@ class Executor(
             OP_TOMBSTONE -> checkTombstone(order)
             OP_TAP_INPUT -> checkInputTap(order)
             OP_SWIPE_INPUT -> checkInputSwipe(order)
+            OP_INPUT_SEQUENCE -> checkInputSequence(order)
             else -> "operación no implementada: ${order.op}"
         }
     }
@@ -216,8 +217,17 @@ class Executor(
      * and `swipe_input` (a coordinate the screen cannot show is a
      * typo, not a target).
      */
-    private fun inputCoordinate(order: Order, name: String, horizontal: Boolean): Int? {
-        val value = coordinate(order, name) ?: return null
+    private fun inputCoordinate(order: Order, name: String, horizontal: Boolean): Int? =
+        inputCoordinate(order.args, name, horizontal)
+
+    /** The same check over a bare field map — the steps of an
+     *  `input_sequence` carry their coordinates outside an [Order]. */
+    private fun inputCoordinate(
+        fields: Map<String, String>,
+        name: String,
+        horizontal: Boolean,
+    ): Int? {
+        val value = coordinate(fields, name) ?: return null
         val size = screenSize()
         if (size != null) {
             val limit = if (horizontal) size.first else size.second
@@ -226,10 +236,12 @@ class Executor(
         return value
     }
 
-    private fun checkInputTap(order: Order): String? {
+    private fun checkInputTap(order: Order): String? = checkInputTapFields(order.args)
+
+    private fun checkInputTapFields(fields: Map<String, String>): String? {
         return if (
-            inputCoordinate(order, "x", horizontal = true) == null ||
-            inputCoordinate(order, "y", horizontal = false) == null
+            inputCoordinate(fields, "x", horizontal = true) == null ||
+            inputCoordinate(fields, "y", horizontal = false) == null
         ) {
             "coordenada no válida o fuera de pantalla"
         } else {
@@ -237,16 +249,28 @@ class Executor(
         }
     }
 
-    private fun checkInputSwipe(order: Order): String? {
+    private fun checkInputSwipe(order: Order): String? = checkInputSwipeFields(order.args)
+
+    private fun checkInputSwipeFields(fields: Map<String, String>): String? {
         val coordsOk = listOf(
             "x1" to true, "y1" to false, "x2" to true, "y2" to false,
-        ).all { (name, horizontal) -> inputCoordinate(order, name, horizontal) != null }
+        ).all { (name, horizontal) -> inputCoordinate(fields, name, horizontal) != null }
         if (!coordsOk) return "coordenada no válida o fuera de pantalla"
-        val duration = order.args["durationMs"]?.toLongOrNull() ?: 300L
+        val duration = fields["durationMs"]?.toLongOrNull() ?: 300L
         if (duration !in 50..5_000) {
             return "durationMs fuera de rango (50–5000): $duration"
         }
         return null
+    }
+
+    private fun checkInputSequence(order: Order): String? {
+        val capture = order.args["capture"]?.trim()?.lowercase()
+        if (capture != null && capture.isNotEmpty() && capture !in setOf("true", "false")) {
+            return "capture debe ser true o false: $capture"
+        }
+        return InputSequence.parse(order.args["steps"].orEmpty()) { fields, name, horizontal ->
+            inputCoordinate(fields, name, horizontal)
+        }.error
     }
 
     private fun dispatch(order: Order): OrderResult {
@@ -282,6 +306,7 @@ class Executor(
             OP_TOMBSTONE -> tombstone(order)
             OP_TAP_INPUT -> tapInput(order)
             OP_SWIPE_INPUT -> swipeInput(order)
+            OP_INPUT_SEQUENCE -> inputSequence(order)
             else -> OrderResult(order.id, false, "operación no implementada: ${order.op}")
         }
     }
@@ -366,8 +391,11 @@ class Executor(
         else -> OrderResult(order.id, false, "operación de pantalla no implementada: ${order.op}")
     }
 
-    private fun coordinate(order: Order, name: String): Int? {
-        val value = order.args[name]?.toIntOrNull() ?: return null
+    private fun coordinate(order: Order, name: String): Int? =
+        coordinate(order.args, name)
+
+    private fun coordinate(fields: Map<String, String>, name: String): Int? {
+        val value = fields[name]?.toIntOrNull() ?: return null
         return if (value in 0..MAX_COORDINATE) value else null
     }
 
@@ -523,6 +551,98 @@ class Executor(
         )
     }
 
+    /**
+     * Blind driving (26 Dec 2026): the whole timed sequence runs on
+     * the device with NO intermediate capture — a flow being measured
+     * or diagnosed is never starved by the channel's own image pipe.
+     * Fail-fast: a failed step stops the sequence (driving on blind
+     * over a state that is no longer the expected one is exactly what
+     * must not happen) and no capture is taken. On full success, one
+     * single final capture rides the `screenshot` download route when
+     * `capture` is not "false"; an unavailable capture never fails
+     * the steps — the detail says so and the agent can ask for a
+     * `screenshot` of its own.
+     */
+    private fun inputSequence(order: Order): OrderResult {
+        val parsed = InputSequence.parse(order.args["steps"].orEmpty()) { fields, name, horizontal ->
+            inputCoordinate(fields, name, horizontal)
+        }
+        parsed.error?.let { return OrderResult(order.id, false, it) }
+        val steps = parsed.steps.orEmpty()
+        for ((index, step) in steps.withIndex()) {
+            val failure = runSequenceStep(step)
+            if (failure != null) {
+                return OrderResult(
+                    order.id,
+                    false,
+                    "secuencia detenida en el paso ${index + 1} de ${steps.size} " +
+                        "(${InputSequence.label(step)}): $failure. " +
+                        "Completados: $index. Sin captura.",
+                )
+            }
+        }
+        val wantCapture = when (order.args["capture"]?.trim()?.lowercase()) {
+            "false" -> false
+            else -> true
+        }
+        if (!wantCapture) {
+            return OrderResult(
+                order.id,
+                true,
+                "secuencia completada: ${steps.size} pasos (sin captura final)",
+            )
+        }
+        val bytes = if (screenGateway.isReady()) screenGateway.screenshotJpeg() else null
+        return if (bytes != null) {
+            val meta = downloads.put(order.id, bytes)
+            OrderResult(
+                order.id,
+                true,
+                "secuencia completada: ${steps.size} pasos; " +
+                    "captura final lista: pide download_start con el downloadId",
+                org.json.JSONObject()
+                    .put("downloadId", order.id)
+                    .put("sizeBytes", meta.sizeBytes)
+                    .put("sha256", meta.sha256)
+                    .put("chunkCount", meta.chunkCount)
+                    .toString(),
+            )
+        } else {
+            OrderResult(
+                order.id,
+                true,
+                "secuencia completada: ${steps.size} pasos; sin captura final: " +
+                    "la captura no está disponible en este dispositivo",
+            )
+        }
+    }
+
+    /** One sequence step; null when it ran, the failure text when not. */
+    private fun runSequenceStep(step: InputSequence.Step): String? = when (step) {
+        is InputSequence.Step.Tap ->
+            runInputStep(Commands.inputTap(step.x, step.y))
+        is InputSequence.Step.Swipe ->
+            runInputStep(
+                Commands.inputSwipe(step.x1, step.y1, step.x2, step.y2, step.durationMs),
+            )
+        is InputSequence.Step.Wait -> try {
+            Thread.sleep(step.ms)
+            null
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            "espera interrumpida"
+        }
+    }
+
+    private fun runInputStep(argv: List<String>): String? {
+        val result = runner.run(argv)
+        return when {
+            result.timedOut -> "tiempo agotado ejecutando ${argv.firstOrNull()}"
+            result.ok -> null
+            else -> "falló (código ${result.exitCode}): ${argv.joinToString(" ")}"
+        }
+    }
+
     /** The evidence reads' hard cap: big, but always one frame. */
     private fun capLog(text: String): String =
         if (text.length <= MAX_LOG_CHARS) {
@@ -560,6 +680,7 @@ class Executor(
         const val OP_TOMBSTONE = "tombstone"
         const val OP_TAP_INPUT = "tap_input"
         const val OP_SWIPE_INPUT = "swipe_input"
+        const val OP_INPUT_SEQUENCE = "input_sequence"
         const val OP_SCREEN_TREE = "screen_tree"
         const val OP_TAP = "tap"
         const val OP_SWIPE = "swipe"
@@ -576,6 +697,7 @@ class Executor(
             OP_LAUNCH_APP, OP_GRANT_PERMISSION, OP_REVOKE_PERMISSION,
             OP_UNINSTALL, OP_INSTALL_FROM_PATH, OP_SHELL,
             OP_LOGCAT, OP_TOMBSTONE, OP_TAP_INPUT, OP_SWIPE_INPUT,
+            OP_INPUT_SEQUENCE,
         ) + SCREEN_OPS
 
         const val MAX_COORDINATE = 20_000

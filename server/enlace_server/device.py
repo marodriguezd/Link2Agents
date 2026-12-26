@@ -580,9 +580,10 @@ class DeviceSession:
 
         La vía para el selector del sistema (DocumentsUI) y las
         WebViews de SDK, donde el gesto de accesibilidad no
-        aterriza. En superficies de consentimiento, solo con el
-        OK expreso del dueño en el momento (condición escrita en
-        el catálogo).
+        aterriza. Las superficies de consentimiento se operan por
+        defecto (carta del dueño, 26 dic 2026, escrita en el
+        catálogo); las verificaciones y lo muy sensible siempre
+        suben a él.
         """
         return await self.order_checked(
             "tap_input", {"x": str(x), "y": str(y)}
@@ -597,13 +598,53 @@ class DeviceSession:
         duration_ms: int | None = None,
     ) -> dict:
         """Deslizamiento por inyección shell; la misma vía y la
-        misma condición de consentimiento que `tap_input`."""
+        misma carta del dueño que `tap_input`."""
         args: dict[str, str] = {
             "x1": str(x1), "y1": str(y1), "x2": str(x2), "y2": str(y2),
         }
         if duration_ms is not None:
             args["durationMs"] = str(duration_ms)
         return await self.order_checked("swipe_input", args)
+
+    async def input_sequence(
+        self,
+        steps: list[dict],
+        capture: bool = True,
+    ) -> tuple[dict, "bytes | None"]:
+        """Conducción a ciegas: un lote de entrada inyectada que el
+        dispositivo ejecuta entero, sin captura intermedia.
+
+        Para conducir un flujo que se está midiendo o diagnosticando
+        sin que las capturas del canal compitan por la tubería de
+        imagen de la app bajo prueba (principio de Miguel, 26 dic
+        2026). `steps`: dicts {"do": "tap_input", "x":…, "y":…},
+        {"do": "swipe_input", …} y {"do": "wait", "ms":…}. La app
+        valida cada paso con los raíles de las ops sueltas y ejecuta
+        en orden, fail-fast. Devuelve (resultado, captura): con
+        capture=True, la única captura del recorrido llega por la
+        vía de descarga de `screenshot` y se verifica por sha256
+        igual que allí; si la app dice que no está disponible, la
+        captura es None y el detalle lo explica. En superficies de
+        consentimiento rige la carta del dueño del catálogo (26 dic
+        2026): operadas por defecto; verificaciones y lo muy
+        sensible siempre suben a él.
+        """
+        args = {
+            "steps": json.dumps(steps),
+            "capture": "true" if capture else "false",
+        }
+        result = await self.order_checked("input_sequence", args)
+        output = result.get("output") or ""
+        if not capture or not output:
+            return result, None
+        meta = json.loads(output)
+        data = await self.download(str(meta.get("downloadId")))
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != meta.get("sha256"):
+            raise DeviceError(
+                f"la captura final no verifica: sha256 {digest} != {meta.get('sha256')}"
+            )
+        return result, data
 
 
 class VmTunnel:
