@@ -35,7 +35,7 @@ propio proyecto:
 
 | Skill | Qué destila | Evidencia |
 |---|---|---|
-| flutter-runner-over-enlace | La pata del runner de Flutter sobre Enlace: velocidad medida del canal (~56 KB/s), la excepción autorizada del traspaso de APKs grandes por ADB como tubería tonta, el trampolín debug que enciende el servicio VM y el patrón del SDK sombra con adaptador adb | Túnel y trampolín probados en el A059 el 22 dic 2026 (getVM íntegro por el puente); el adaptador lo está construyendo su primer consumidor (el arnés de Mountain) |
+| flutter-runner-over-enlace | La pata del runner de Flutter sobre Enlace: velocidad medida del canal (1,49 MB/s, F3 del 23 dic 2026; los ~56 KB/s pre-F3 son historia), la excepción autorizada del traspaso de APKs grandes por ADB como tubería tonta, el trampolín debug que enciende el servicio VM y el patrón del SDK sombra con adaptador adb | Túnel y trampolín probados en el A059 el 22 dic 2026 (getVM íntegro por el puente); el adaptador lo está construyendo su primer consumidor (el arnés de Mountain) |
 
 ## Por qué estas diez
 

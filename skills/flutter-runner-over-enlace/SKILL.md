@@ -26,11 +26,23 @@ bridge whole and answered with its `"type":"VM"` JSON.
 
 ## The measured cost: plan transfers around it
 
-The channel's effective upload throughput is **~56 KB/s**
-(ack-per-chunk with idempotent resends over the WebSocket). A
-86 MB debug APK took ~25–30 minutes to upload over Wi-Fi. That
-is the design's price for per-chunk verification, not a bug —
-but it decides where bulk bytes may travel:
+The channel's effective upload throughput is **1.49 MB/s**,
+measured **23 Dec 2026** (the F3 route: binary WebSocket
+frames, 1 MiB chunks, an 8 MiB sliding window with cumulative
+acks; Wi-Fi, a 20 MiB file, measured paired against the old
+route — 492 s down to 14.1 s, ×35). At that rate a 329 MB APK
+crosses in ~4 minutes and a 486 MB model in ~5–6 minutes; the
+remaining ceiling is the path (egress proxy + tailnet/DERP),
+not the protocol, and a dedicated loop is pushing the channel
+toward that path's theoretical maximum. **History**: the
+pre-F3 route (base64, ack-per-chunk stop-and-wait) measured
+~42–56 KB/s — an 86 MB debug APK took ~25–30 minutes — and was
+retired by F3 on 23 Dec 2026; citing ~56 KB/s as the current
+figure is drift. Throughput figures here are dated on purpose:
+re-measure before planning a transfer around them. What still
+decides where bulk bytes may travel today is the upload size
+cap (200 MB) — a payload above it is refused at any speed
+until the large-payloads work lifts it:
 
 - **Authorized exception (the device owner's call, 22 Dec
   2026, 20:30):** ADB may be used **only to transfer/install
@@ -46,6 +58,14 @@ but it decides where bulk bytes may travel:
   phone, so this exception dies the day the channel covers the
   transfer at a viable speed (see the throughput improvement
   below).
+  *Dated note (26 Dec 2026): at the F3 rate measured on 23 Dec
+  2026, the 329 MB case above crosses in ~4 minutes, so the
+  time condition alone no longer triggers the exception for
+  APK-sized payloads; its live trigger today is the 200 MB
+  upload cap, which refuses larger payloads at any speed. The
+  large-payloads loop removes the cap and keeps pushing the
+  rate — each step retires one of the exception's reasons to
+  exist.*
 - Small APKs and every other operation stay on the channel;
   uploads there are idempotent (a lost chunk ack is resent, the
   phone re-acks without rewriting, the final SHA-256 rules).
