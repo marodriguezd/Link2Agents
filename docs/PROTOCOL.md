@@ -220,6 +220,31 @@ dispositivo, sin captura intermedia, con topes y fail-fast, y
 devuelve como mucho una captura final. La disciplina sigue
 aplicando a las órdenes sueltas cuando no se usa el lote.
 
+### La escalera de tres peldaños (refinamiento del dueño, 26 dic 2026)
+
+Conducir captura → análisis → toque → captura por cada paso es muy
+ineficiente: si el camino se conoce y va por comandos, lo que así
+tarda tres minutos se hace en diez segundos a ciegas, sabiendo
+dónde se quiere ir. El modo de conducción se elige por **cuánto se
+conoce el camino**, no por costumbre:
+
+1. **Por defecto — secuencia a ciegas con captura única final.**
+   El camino es conocido: se lanza el lote entero (o las órdenes
+   inyectadas en cadena) sin mirar, y al final se saca **una**
+   captura. Si es correcta, se sigue.
+2. **Si la captura final no cuadra — una lectura para situarse.**
+   Se lee el estado una vez (captura o árbol), se ve dónde se está
+   de verdad y se arregla desde ahí, volviendo al peldaño 1 en
+   cuanto el camino vuelve a ser conocido.
+3. **Modo cuidadoso — captura por paso.** Solo si está muy liado,
+   o la tarea es delicada o compleja y hace falta ir con pies de
+   plomo: paso, captura, análisis, paso. Es la excepción deliberada,
+   no el defecto.
+
+Enlace da manos y ojos para hacer todo lo que haga falta como si
+fuera el propio dueño, sin necesidad de él — y exponencialmente
+más rápido, porque va por código a todos los sitios.
+
 ## Cola de comandos, conjuntos y sincronización (piel TS, P2)
 
 El diseño de la capa de comandos (`docs/design-notes.md`) fija la
