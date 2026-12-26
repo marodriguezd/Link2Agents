@@ -177,6 +177,7 @@ desconocida = `ok:false`):
 | `tombstone` | `package` | Solo lectura y solo flota. El tombstone de caída nativa más reciente del paquete: escaneo de `/data/tombstones` del más nuevo al más viejo, el primero cuya cabecera nombra al paquete, recortado a 50 000 caracteres. Sin tombstone = `ok:true` avisándolo; si la identidad shell no puede ni listar el directorio, `ok:false` «sin acceso» — nunca un vacío fingido |
 | `tap_input` | `x`, `y` | Toque por **inyección de entrada** bajo identidad shell (`input tap`, nivel InputManager): la vía para las superficies donde el gesto de accesibilidad no aterriza (selector del sistema/DocumentsUI, WebViews de SDKs). La app valida contra las **métricas reales de la pantalla** y rechaza fuera de rango. `tap` (accesibilidad) sigue siendo la vía por defecto. **Condición del dueño:** en superficies de consentimiento (UMP y equivalentes), solo con su OK expreso en el momento, pedido en el chat principal |
 | `swipe_input` | `x1`, `y1`, `x2`, `y2`, `durationMs` | El deslizamiento de la misma vía (`input swipe`): mismas validaciones y la misma condición de consentimiento |
+| `input_sequence` | `steps`, `capture` | **Conducción a ciegas**: lote de entrada inyectada temporizada que el dispositivo ejecuta entero, sin captura intermedia (ver la sección siguiente). `steps` es un array JSON en un string: pasos `tap_input`, `swipe_input` y `wait`; topes 50 pasos, espera ≤30 s por paso y ≤120 s en suma; coordenadas con los validadores de las ops sueltas; **fail-fast** (un paso que falla detiene la secuencia y no hay captura). Con `capture` ≠ `false` (defecto), una única captura final por la vía de descarga de `screenshot` (su `output` trae el mismo JSON de metadatos); si la captura no está disponible, el resultado sigue `ok` y lo dice. Hereda la condición de consentimiento de `tap_input`/`swipe_input` |
 
 Toda orden exige Shizuku vivo y concedido (salvo `ping`); sin él, el
 resultado es `ok:false` con el motivo. La ejecución pasa por comandos
@@ -193,6 +194,31 @@ reset de fábrica.
 el servicio es deliberadamente tonto (ejecuta el argv y devuelve el
 resultado en JSON) y toda la validación vive en el `Executor` de la
 app. La presencia incluye desde esta pieza `shizukuGranted`.*
+
+## Conducción a ciegas (26 dic 2026)
+
+Principio del dueño, destapado por la batería de EverTranslator: al
+conducir un flujo delicado por el canal, las capturas intermedias
+compiten por la misma tubería de imagen que la proyección de la app
+bajo prueba y pueden ahogarla (un timeout de captura lo demostró);
+la variante que discriminó fue conducir **a ciegas**. La disciplina
+por defecto en toda pasada de dispositivo:
+
+- Dentro de un flujo que se está midiendo o diagnosticando, la
+  entrada es **inyectada** (`tap_input`/`swipe_input` o un lote
+  `input_sequence`) y **no se captura nada entre pasos**: capturas
+  solo en hitos y **una sola lectura al final** (captura o árbol,
+  según lo que se verifique).
+- Las capturas intermedias no son información gratis: pueden
+  falsear la medición o ahogar el flujo que se observa.
+- Si un paso falla a ciegas, se para y se lee el estado **una vez**
+  para diagnosticar; no se sigue avanzando sobre un estado
+  desconocido.
+
+`input_sequence` mecaniza la disciplina: el lote corre entero en el
+dispositivo, sin captura intermedia, con topes y fail-fast, y
+devuelve como mucho una captura final. La disciplina sigue
+aplicando a las órdenes sueltas cuando no se usa el lote.
 
 ## Cola de comandos, conjuntos y sincronización (piel TS, P2)
 

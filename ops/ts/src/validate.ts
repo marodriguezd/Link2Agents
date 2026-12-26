@@ -109,6 +109,10 @@ export const ARG_RULES: Readonly<Record<string, Readonly<Record<string, ArgRule>
     y2: COORDINATE_ARG,
     durationMs: { type: "int", required: false, min: 50, max: 5000 },
   },
+  input_sequence: {
+    steps: { type: "string", required: true },
+    capture: { type: "string", required: false, enum: ["true", "false"] },
+  },
 };
 
 function isIntLike(value: unknown): number | null {

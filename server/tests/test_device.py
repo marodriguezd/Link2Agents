@@ -29,7 +29,7 @@ KNOWN_OPS = {
     "ping", "launch_app", "grant_permission", "revoke_permission",
     "uninstall", "install_from_path", "shell", "screen_tree", "tap",
     "swipe", "type_text", "press_key", "screenshot",
-    "logcat", "tombstone", "tap_input", "swipe_input",
+    "logcat", "tombstone", "tap_input", "swipe_input", "input_sequence",
 }
 
 # The fake's mirror of the bridge catalog (ops/catalog.json
@@ -306,6 +306,34 @@ class FakeApp:
                 int(args["x2"]), int(args["y2"]),
             ))
             return {"ok": True, "detail": "deslizamiento input"}
+        if op == "input_sequence":
+            steps = json.loads(args["steps"])
+            for step in steps:
+                kind = step["do"]
+                if kind == "tap_input":
+                    self.input_events.append(
+                        ("tap", int(step["x"]), int(step["y"])))
+                elif kind == "swipe_input":
+                    self.input_events.append((
+                        "swipe", int(step["x1"]), int(step["y1"]),
+                        int(step["x2"]), int(step["y2"]),
+                    ))
+                elif kind == "wait":
+                    self.input_events.append(("wait", int(step["ms"])))
+            result = {
+                "ok": True,
+                "detail": f"secuencia completada: {len(steps)} pasos",
+            }
+            if args.get("capture") != "false":
+                result["output"] = json.dumps(
+                    {
+                        "downloadId": frame_id,
+                        "sizeBytes": len(JPEG),
+                        "sha256": hashlib.sha256(JPEG).hexdigest(),
+                        "chunkCount": 1,
+                    }
+                )
+            return result
         if op in KNOWN_OPS:
             return {"ok": True, "detail": "ok (fake)"}
         return {"ok": False, "detail": "fuera de la lista cerrada"}
@@ -541,6 +569,32 @@ def test_input_injection_wrappers():
             ("tap", 540, 1200),
             ("swipe", 100, 2000, 100, 500),
         ]
+
+    run_with_app(app, scenario)
+
+
+def test_input_sequence_wrapper_drives_blind_and_returns_one_capture():
+    app = FakeApp()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            result, shot = await device.input_sequence([
+                {"do": "tap_input", "x": 540, "y": 1200},
+                {"do": "wait", "ms": 500},
+                {"do": "swipe_input", "x1": 540, "y1": 1800,
+                 "x2": 540, "y2": 600},
+            ])
+            _, shotless = await device.input_sequence(
+                [{"do": "tap_input", "x": 1, "y": 2}], capture=False)
+        assert app.input_events == [
+            ("tap", 540, 1200),
+            ("wait", 500),
+            ("swipe", 540, 1800, 540, 600),
+            ("tap", 1, 2),
+        ]
+        assert "3 pasos" in result["detail"]
+        assert shot == JPEG
+        assert shotless is None
 
     run_with_app(app, scenario)
 

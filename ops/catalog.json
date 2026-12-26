@@ -318,6 +318,26 @@
    "name": "swipe_input",
    "note": "El deslizamiento hermano de tap_input: inyección input swipe bajo identidad shell, mismas validaciones contra las métricas reales y la misma CONDICIÓN DEL DUEÑO para superficies de consentimiento (OK expreso en el momento, pedido en el chat principal).",
    "result": "text"
+  },
+  {
+   "args": {
+    "capture": {
+     "enum": [
+      "false",
+      "true"
+     ],
+     "required": false,
+     "type": "string"
+    },
+    "steps": {
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "shizuku",
+   "name": "input_sequence",
+   "note": "Conducción a ciegas (26 dic 2026, principio de Miguel tras la batería de EverTranslator): lote de entrada inyectada temporizada que el dispositivo ejecuta entero, sin captura intermedia — al conducir un flujo que se está midiendo o diagnosticando, las capturas del canal compiten por la misma tubería de imagen que la proyección de la app bajo prueba y pueden ahogarla. steps es un array JSON en un string con pasos {do: tap_input, x, y}, {do: swipe_input, x1, y1, x2, y2, durationMs} y {do: wait, ms}; topes: 50 pasos, espera por paso ≤ 30 s, suma de esperas ≤ 120 s. Las coordenadas se validan contra la pantalla real con los mismos validadores de tap_input/swipe_input. La secuencia es fail-fast: si un paso falla se detiene, dice cuántos se completaron y no captura. Con capture=true (defecto) devuelve UNA sola captura final por la vía de descarga de screenshot; si la captura no está disponible el resultado sigue ok y lo dice. Hereda la CONDICIÓN DEL DUEÑO de tap_input/swipe_input: en superficies de consentimiento solo se ejecuta con su OK expreso en el momento.",
+   "result": "text"
   }
  ],
  "ownPackage": "com.marodriguezd.enlace",
