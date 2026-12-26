@@ -56,6 +56,28 @@ APK transfers is the standing one — are loans, not
 destinations: each is retired the day the channel covers the
 same ground at a viable speed.
 
+## Charter (owner's words, 26 Dec 2026)
+
+«Enlace debe ser tus manos y ojos en Android que te permitan
+hacer todo sin mí menos cosas de verificación y cosas muy
+sensibles» — Enlace is the agent's hands and eyes on the owner's
+Android: full autonomy and authority to work the phone without
+the owner, with two classes out of default scope, which always
+go up to him:
+
+- **Verifications** — one-time codes, identity verification.
+- **The very sensitive** — credentials, payments and equivalents.
+
+Companion standing authorization (26 Dec 2026, 00:59): system
+consent surfaces are operated by default through Enlace, with
+no in-the-moment OK — this supersedes the 23 Dec caution that
+asked for an express OK per consent surface. The reporting
+duties stand: warn just before any reboot, and declare what
+data each device pass touched. The mechanized text rail above
+is the charter's floor, not its ceiling: the two classes bind
+every input route, taps and sequences included, not just typed
+text.
+
 ## Deploying it (for an agent setting this up)
 
 The human's part is four steps: install the app, connect it to

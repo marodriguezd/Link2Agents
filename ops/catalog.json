@@ -278,7 +278,7 @@
    },
    "gate": "shizuku",
    "name": "tap_input",
-   "note": "Toque por inyección de entrada bajo identidad shell (input tap a nivel de InputManager): la vía para las superficies donde el gesto de accesibilidad no aterriza (selector del sistema/DocumentsUI, WebViews de SDKs). La app valida las coordenadas contra las métricas reales de la pantalla y rechaza fuera de rango; tap (accesibilidad) sigue siendo la vía por defecto. CONDICIÓN DEL DUEÑO (23 dic 2026): en superficies de consentimiento (formularios UMP y equivalentes) esta op solo se ejecuta con su OK expreso en el momento, que el operador pide en el chat principal antes de lanzarla sobre esa superficie.",
+   "note": "Toque por inyección de entrada bajo identidad shell (input tap a nivel de InputManager): la vía para las superficies donde el gesto de accesibilidad no aterriza (selector del sistema/DocumentsUI, WebViews de SDKs). La app valida las coordenadas contra las métricas reales de la pantalla y rechaza fuera de rango; tap (accesibilidad) sigue siendo la vía por defecto. CARTA DEL DUEÑO (26 dic 2026): Enlace es las manos y los ojos del agente en su Android — las superficies de consentimiento del sistema se operan por defecto vía Enlace, sin OK en el momento (autorización permanente del 26 dic, que deroga la cautela del 23 dic). Fuera del alcance por defecto, siempre a Miguel: las verificaciones (códigos de un solo uso, identidad) y lo muy sensible (credenciales, pagos y equivalentes).",
    "result": "text"
   },
   {
@@ -316,7 +316,7 @@
    },
    "gate": "shizuku",
    "name": "swipe_input",
-   "note": "El deslizamiento hermano de tap_input: inyección input swipe bajo identidad shell, mismas validaciones contra las métricas reales y la misma CONDICIÓN DEL DUEÑO para superficies de consentimiento (OK expreso en el momento, pedido en el chat principal).",
+   "note": "El deslizamiento hermano de tap_input: inyección input swipe bajo identidad shell, mismas validaciones contra las métricas reales de la pantalla. CARTA DEL DUEÑO (26 dic 2026): Enlace es las manos y los ojos del agente en su Android — las superficies de consentimiento del sistema se operan por defecto vía Enlace, sin OK en el momento (autorización permanente del 26 dic, que deroga la cautela del 23 dic). Fuera del alcance por defecto, siempre a Miguel: las verificaciones (códigos de un solo uso, identidad) y lo muy sensible (credenciales, pagos y equivalentes).",
    "result": "text"
   },
   {
@@ -336,7 +336,7 @@
    },
    "gate": "shizuku",
    "name": "input_sequence",
-   "note": "Conducción a ciegas (26 dic 2026, principio de Miguel tras la batería de EverTranslator): lote de entrada inyectada temporizada que el dispositivo ejecuta entero, sin captura intermedia — al conducir un flujo que se está midiendo o diagnosticando, las capturas del canal compiten por la misma tubería de imagen que la proyección de la app bajo prueba y pueden ahogarla. steps es un array JSON en un string con pasos {do: tap_input, x, y}, {do: swipe_input, x1, y1, x2, y2, durationMs} y {do: wait, ms}; topes: 50 pasos, espera por paso ≤ 30 s, suma de esperas ≤ 120 s. Las coordenadas se validan contra la pantalla real con los mismos validadores de tap_input/swipe_input. La secuencia es fail-fast: si un paso falla se detiene, dice cuántos se completaron y no captura. Con capture=true (defecto) devuelve UNA sola captura final por la vía de descarga de screenshot; si la captura no está disponible el resultado sigue ok y lo dice. Hereda la CONDICIÓN DEL DUEÑO de tap_input/swipe_input: en superficies de consentimiento solo se ejecuta con su OK expreso en el momento.",
+   "note": "Conducción a ciegas (26 dic 2026, principio de Miguel tras la batería de EverTranslator): lote de entrada inyectada temporizada que el dispositivo ejecuta entero, sin captura intermedia — al conducir un flujo que se está midiendo o diagnosticando, las capturas del canal compiten por la misma tubería de imagen que la proyección de la app bajo prueba y pueden ahogarla. steps es un array JSON en un string con pasos {do: tap_input, x, y}, {do: swipe_input, x1, y1, x2, y2, durationMs} y {do: wait, ms}; topes: 50 pasos, espera por paso ≤ 30 s, suma de esperas ≤ 120 s. Las coordenadas se validan contra la pantalla real con los mismos validadores de tap_input/swipe_input. La secuencia es fail-fast: si un paso falla se detiene, dice cuántos se completaron y no captura. Con capture=true (defecto) devuelve UNA sola captura final por la vía de descarga de screenshot; si la captura no está disponible el resultado sigue ok y lo dice. Hereda la carta de tap_input/swipe_input: CARTA DEL DUEÑO (26 dic 2026): Enlace es las manos y los ojos del agente en su Android — las superficies de consentimiento del sistema se operan por defecto vía Enlace, sin OK en el momento (autorización permanente del 26 dic, que deroga la cautela del 23 dic). Fuera del alcance por defecto, siempre a Miguel: las verificaciones (códigos de un solo uso, identidad) y lo muy sensible (credenciales, pagos y equivalentes).",
    "result": "text"
   }
  ],

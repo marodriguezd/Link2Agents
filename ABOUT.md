@@ -84,6 +84,13 @@ outside them, whoever asks:
   one-time codes or payment data. Password fields render masked
   in the screen tree and text injection refuses them — checked
   twice, in the executor and in the gateway.
+- **Hands and eyes, with two exceptions.** Within the catalog,
+  the agent works the phone as the owner's hands and eyes —
+  system consent surfaces included, by the owner's standing
+  authorization. Two classes never go by default and always go
+  up to the owner: **verifications** (one-time codes, identity
+  checks) and **the very sensitive** (credentials, payments and
+  equivalents).
 - **A minimal face.** The app's UI is status, start/stop,
   counterpart and permission management, and the history. The
   substance is the automation, not the interface.

@@ -580,9 +580,10 @@ class DeviceSession:
 
         La vía para el selector del sistema (DocumentsUI) y las
         WebViews de SDK, donde el gesto de accesibilidad no
-        aterriza. En superficies de consentimiento, solo con el
-        OK expreso del dueño en el momento (condición escrita en
-        el catálogo).
+        aterriza. Las superficies de consentimiento se operan por
+        defecto (carta del dueño, 26 dic 2026, escrita en el
+        catálogo); las verificaciones y lo muy sensible siempre
+        suben a él.
         """
         return await self.order_checked(
             "tap_input", {"x": str(x), "y": str(y)}
@@ -597,7 +598,7 @@ class DeviceSession:
         duration_ms: int | None = None,
     ) -> dict:
         """Deslizamiento por inyección shell; la misma vía y la
-        misma condición de consentimiento que `tap_input`."""
+        misma carta del dueño que `tap_input`."""
         args: dict[str, str] = {
             "x1": str(x1), "y1": str(y1), "x2": str(x2), "y2": str(y2),
         }
@@ -624,8 +625,9 @@ class DeviceSession:
         vía de descarga de `screenshot` y se verifica por sha256
         igual que allí; si la app dice que no está disponible, la
         captura es None y el detalle lo explica. En superficies de
-        consentimiento rige la condición del catálogo (OK expreso
-        del dueño en el momento).
+        consentimiento rige la carta del dueño del catálogo (26 dic
+        2026): operadas por defecto; verificaciones y lo muy
+        sensible siempre suben a él.
         """
         args = {
             "steps": json.dumps(steps),
