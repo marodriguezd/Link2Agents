@@ -26,7 +26,7 @@ class InputSequenceTest {
             """[
               {"do":"tap_input","x":540,"y":1200},
               {"do":"wait","ms":800},
-              {"do":"swipe_input","x1":540,"y":1800,"x2":540,"y":600}
+              {"do":"swipe_input","x1":540,"y1":1800,"x2":540,"y2":600}
             ]""",
         )
         assertNull(parsed.error)
