@@ -9,7 +9,7 @@ androidxLifecycle = "2.10.0"
 composeBom = "2026.12.00"
 shizuku = "13.1.5"
 junit = "4.13.2"
-orgJson = "20240303"
+orgJson = "20261213"
 coroutines = "1.9.0"
 
 [libraries]
