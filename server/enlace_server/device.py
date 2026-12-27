@@ -558,9 +558,11 @@ class DeviceSession:
         """Lectura acotada del log para diagnóstico de caídas.
 
         La app filtra por el paquete (obligatorio, de la flota):
-        en el búfer crash por registros completos, en main línea a
-        línea. `minutes` acota la ventana de tiempo y `lines` el
-        número de líneas devueltas (la app aplica sus topes).
+        en el búfer crash por registros completos; en main, por el
+        paquete y por sus PID vivos (las líneas propias de la app
+        llevan su etiqueta, no el paquete). `minutes` acota la
+        ventana de tiempo y `lines` el número de líneas devueltas
+        (la app aplica sus topes).
         """
         args: dict[str, str] = {"package": package, "buffer": buffer}
         if minutes is not None:

@@ -69,6 +69,15 @@ object Commands {
     fun processIds(packageName: String): List<String> =
         listOf("pidof", packageName)
 
+    /**
+     * The full process table (pid + name) for the `logcat`
+     * operation's pid-aware main-buffer filter: parsed on the app
+     * side by [LogcatFilter.pidsOf], so the argv is a constant and
+     * the package never enters a command line.
+     */
+    fun processTable(): List<String> =
+        listOf("ps", "-A", "-o", "PID,NAME")
+
     /** Listening sockets with their processes (bridge resolver). */
     fun listeningSockets(): List<String> =
         listOf("ss", "-ltnp")
