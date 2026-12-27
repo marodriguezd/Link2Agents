@@ -484,8 +484,10 @@ class Executor(
         // own log lines carry its tags, not its package name, so a
         // substring-only filter drops them (Aura's M5 probes). The
         // pid set is resolved live from the process table; if that
-        // read fails, the set is empty and the filter behaves
-        // exactly as the substring-only one — never worse.
+        // read fails, the set is empty and the filter degrades to
+        // the substring rule plus continuation inheritance —
+        // before the line cap it never keeps less than the old
+        // filter did.
         val pids = if (buffer == "main") {
             val table = runner.run(Commands.processTable())
             if (table.ok) LogcatFilter.pidsOf(table.stdout, pkg) else emptySet()

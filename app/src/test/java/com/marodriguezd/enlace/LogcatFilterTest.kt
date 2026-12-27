@@ -96,14 +96,44 @@ class LogcatFilterTest {
     }
 
     @Test
-    fun `main filter with an empty pid set is the substring filter`() {
+    fun `main filter with an empty pid set degrades to substring plus continuation`() {
+        // Degradation is substring + continuation inheritance, not
+        // the old filter byte for byte (critic finding F2): the
+        // tagged line is dropped, the package-named header passes
+        // and its nameless continuation follows it.
         val raw = listOf(
             "12-27 01:00:00.000  2000  2050 I LiteRtLlmBridge: initMs=4123",
             "12-27 01:00:01.000  2000  2000 E AndroidRuntime: Process: $pkg, PID: 2000",
+            "detalle envuelto sin nombre de paquete",
         ).joinToString("\n")
         val out = LogcatFilter.filter(raw, pkg, "main", 500, emptySet())
         assertFalse(out.contains("initMs=4123"))
         assertTrue(out.contains("Process: $pkg"))
+        assertTrue(out.contains("detalle envuelto"))
+    }
+
+    @Test
+    fun `the cap keeps the newest of the union and can displace a named line`() {
+        // Pinned cap semantics (critic finding F1): before the cap
+        // the kept sequence is a superset of the substring-only
+        // filter; the cap keeps the newest maxLines of the union,
+        // so newer pid-matched lines displace an older named one.
+        val raw = listOf(
+            "12-27 01:00:00.000  2000  2000 E AndroidRuntime: Process: $pkg, PID: 2000",
+            "12-27 01:00:01.000  2000  2050 I LiteRtLlmBridge: initMs=1",
+            "12-27 01:00:02.000  2000  2050 I LiteRtLlmBridge: initMs=2",
+        ).joinToString("\n")
+        val out = LogcatFilter.filter(raw, pkg, "main", 2, setOf(2000))
+        assertEquals(listOf(raw.lines()[1], raw.lines()[2]), out.lines())
+    }
+
+    @Test
+    fun `year-prefixed threadtime headers still match by pid`() {
+        // Critic finding F3: some Android builds emit
+        // YYYY-MM-DD in threadtime; the header pattern accepts it.
+        val raw = "2026-12-27 01:00:00.000  2000  2050 I LiteRtLlmBridge: initMs=9"
+        val out = LogcatFilter.filter(raw, pkg, "main", 500, setOf(2000))
+        assertTrue(out.contains("initMs=9"))
     }
 
     @Test
@@ -119,5 +149,18 @@ class LogcatFilterTest {
         ).joinToString("\n")
         assertEquals(setOf(2000, 2001), LogcatFilter.pidsOf(table, pkg))
         assertEquals(emptySet<Int>(), LogcatFilter.pidsOf("", pkg))
+    }
+
+    @Test
+    fun `pidsOf does not leak into prefix-sharing packages`() {
+        // The colon guard is load-bearing in the fleet: aura must
+        // not inherit auratranscribe's pids (critic finding F4).
+        val table = listOf(
+            " 4000 com.marodriguezd.auratranscribe",
+            " 4001 com.marodriguezd.aura2",
+            " 4002 com.marodriguezd.aura:webview",
+            " 4003 com.marodriguezd.aura",
+        ).joinToString("\n")
+        assertEquals(setOf(4002, 4003), LogcatFilter.pidsOf(table, pkg))
     }
 }

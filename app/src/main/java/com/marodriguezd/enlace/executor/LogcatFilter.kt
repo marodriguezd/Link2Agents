@@ -14,8 +14,12 @@ package com.marodriguezd.enlace.executor
  * executor resolves the package's live pids from the process
  * table ([pidsOf]) and the filter keeps a threadtime header whose
  * pid is in that set; continuation lines of a kept entry follow
- * it, and any line naming the package is kept as before — the
- * result is always a superset of the substring-only filter.
+ * it, and any line naming the package is kept as before. The
+ * kept sequence before the line cap is a superset of the
+ * substring-only filter's; the cap then keeps the newest
+ * [maxLines] of that union («newest evidence wins» is the
+ * filter's long-standing contract), so a package-named line can
+ * be displaced by newer pid-matched lines (critic finding F1).
  * Caveat, by construction: the pid set is resolved live, so lines
  * from a dead incarnation of the app (an older pid) are only
  * caught when they name the package — post-mortem evidence lives
@@ -26,8 +30,13 @@ object LogcatFilter {
 
     private const val RECORD_START = "--------- beginning of"
 
-    /** threadtime header: `MM-DD HH:MM:SS.mmm  PID  TID LEVEL …`. */
-    private val HEADER = Regex("""^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+(\d+)\s+\d+\s""")
+    /**
+     * threadtime header: `MM-DD HH:MM:SS.mmm  PID  TID LEVEL …`.
+     * The year prefix some Android builds emit (`YYYY-MM-DD …`)
+     * is optional in the pattern: missing it would silently void
+     * the pid matching on such a device (critic finding F3).
+     */
+    private val HEADER = Regex("""^(?:\d{4}-)?\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+(\d+)\s+\d+\s""")
 
     fun filter(
         raw: String,

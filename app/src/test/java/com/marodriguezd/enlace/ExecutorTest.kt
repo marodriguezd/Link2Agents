@@ -462,6 +462,30 @@ class ExecutorTest {
     }
 
     @Test
+    fun `logcat main with a failed ps read degrades and still dumps`() {
+        // Invariant at the wiring level (critic finding F4): the
+        // process-table read failing must not fail the operation;
+        // the dump still runs, filtered by the degraded rule.
+        val dump = listOf(
+            "12-27 01:00:00.000  2000  2050 I LiteRtLlmBridge: initMs=4123",
+            "12-27 01:00:01.000  2000  2000 E AndroidRuntime: Process: com.marodriguezd.aura, PID: 2000",
+        ).joinToString("\n")
+        val runner = QueueRunner(ShellResult(1, "", "boom"), ShellResult(0, dump, ""))
+        val result = executor(runner).execute(
+            order(
+                Executor.OP_LOGCAT,
+                "package" to "com.marodriguezd.aura",
+                "buffer" to "main",
+            ),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+        assertEquals(2, runner.commands.size)
+        assertTrue(result.output.contains("Process: com.marodriguezd.aura"))
+        assertFalse(result.output.contains("initMs=4123"))
+    }
+
+    @Test
     fun `tombstone returns the found tombstone and passes the package as an argument`() {
         val stone = "== /data/tombstones/tombstone_03 ==\n" +
             "Cmdline: com.marodriguezd.aura\npid: 2000, tid: 2000, name: com.marodriguezd.aura\n"
