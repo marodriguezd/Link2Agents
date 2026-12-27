@@ -279,6 +279,22 @@ class ExecutorTest {
     }
 
     @Test
+    fun `force stop refuses own package and non-fleet, allows fleet`() {
+        val runner = FakeRunner()
+        val exec = executor(runner)
+        assertFalse(
+            exec.execute(order(Executor.OP_FORCE_STOP, "package" to "com.marodriguezd.enlace"), "AgentVM").ok,
+        )
+        assertFalse(
+            exec.execute(order(Executor.OP_FORCE_STOP, "package" to "com.whatsapp"), "AgentVM").ok,
+        )
+        assertTrue(
+            exec.execute(order(Executor.OP_FORCE_STOP, "package" to "com.marodriguezd.aura"), "AgentVM").ok,
+        )
+        assertEquals(listOf("am", "force-stop", "com.marodriguezd.aura"), runner.commands.single())
+    }
+
+    @Test
     fun `install only from allowed dirs and apk files`() {
         val runner = FakeRunner()
         val exec = executor(runner)

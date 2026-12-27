@@ -27,7 +27,7 @@ JPEG = bytes(range(256)) * 40  # 10 240 bytes «de captura»
 # without specific fake semantics get a generic ok in _order.
 KNOWN_OPS = {
     "ping", "launch_app", "grant_permission", "revoke_permission",
-    "uninstall", "install_from_path", "shell", "screen_tree", "tap",
+    "uninstall", "force_stop", "install_from_path", "shell", "screen_tree", "tap",
     "swipe", "type_text", "press_key", "screenshot",
     "logcat", "tombstone", "tap_input", "swipe_input", "input_sequence",
 }

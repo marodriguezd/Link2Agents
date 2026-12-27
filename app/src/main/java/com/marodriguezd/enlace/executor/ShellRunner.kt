@@ -41,6 +41,9 @@ object Commands {
     fun revokePermission(packageName: String, permission: String): List<String> =
         listOf("pm", "revoke", packageName, permission)
 
+    fun forceStop(packageName: String): List<String> =
+        listOf("am", "force-stop", packageName)
+
     fun uninstall(packageName: String): List<String> =
         listOf("pm", "uninstall", packageName)
 

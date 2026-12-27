@@ -31,6 +31,7 @@ export type OpName =
   | "grant_permission"
   | "revoke_permission"
   | "uninstall"
+  | "force_stop"
   | "install_from_path"
   | "shell"
   | "screen_tree"
@@ -59,6 +60,9 @@ export type PermissionArgs = {
   permission: string;
 };
 export type UninstallArgs = {
+  package: string;
+};
+export type ForceStopArgs = {
   package: string;
 };
 export type InstallFromPathArgs = {
@@ -125,6 +129,11 @@ export function revokePermission(args: PermissionArgs): Command<PermissionArgs> 
 export function uninstall(args: UninstallArgs): Command<UninstallArgs> {
   assertValidCommand("uninstall", args);
   return { op: "uninstall", args };
+}
+
+export function forceStop(args: ForceStopArgs): Command<ForceStopArgs> {
+  assertValidCommand("force_stop", args);
+  return { op: "force_stop", args };
 }
 
 export function installFromPath(args: InstallFromPathArgs): Command<InstallFromPathArgs> {
@@ -203,6 +212,7 @@ export const BUILDERS = {
   grant_permission: (args: PermissionArgs) => grantPermission(args),
   revoke_permission: (args: PermissionArgs) => revokePermission(args),
   uninstall: (args: UninstallArgs) => uninstall(args),
+  force_stop: (args: ForceStopArgs) => forceStop(args),
   install_from_path: (args: InstallFromPathArgs) => installFromPath(args),
   shell: (args: ShellArgs) => shell(args),
   screen_tree: () => screenTree(),

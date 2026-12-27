@@ -577,6 +577,16 @@ class DeviceSession:
         result = await self.order_checked("tombstone", {"package": package})
         return str(result.get("output") or "")
 
+    async def force_stop(self, package: str) -> dict:
+        """Parada forzada de una app de la flota (am force-stop).
+
+        Solo paquetes de la flota; el ejecutor rechaza siempre el
+        propio Enlace (pararlo mataría el canal a mitad de orden).
+        El uso que la trajo: cerrar una app de pruebas atascada sin
+        gestos, en vez de dejarla viva ocupando el dispositivo.
+        """
+        return await self.order_checked("force_stop", {"package": package})
+
     async def tap_input(self, x: int, y: int) -> dict:
         """Toque por inyección shell (superficies del sistema).
 

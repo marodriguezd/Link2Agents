@@ -86,6 +86,20 @@
   },
   {
    "args": {
+    "package": {
+     "fleet": true,
+     "pattern": "package",
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "shizuku",
+   "name": "force_stop",
+   "note": "Parada forzada de una app de la flota (am force-stop): detiene todos sus procesos y servicios y la saca del primer plano. Solo paquetes de la flota, y nunca el propio Enlace — pararlo mataría el canal a mitad de orden, así que el ejecutor lo rechaza siempre, como con uninstall. El uso que la trajo (Mountain⁴): cerrar una app de pruebas atascada sin gestos, en vez de dejarla viva ocupando el dispositivo.",
+   "result": "text"
+  },
+  {
+   "args": {
     "path": {
      "allowedDirsOnly": true,
      "noDotDot": true,

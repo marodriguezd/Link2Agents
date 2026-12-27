@@ -130,6 +130,7 @@ class Executor(
             OP_LAUNCH_APP -> checkLaunch(order)
             OP_GRANT_PERMISSION, OP_REVOKE_PERMISSION -> checkPermission(order)
             OP_UNINSTALL -> checkUninstall(order)
+            OP_FORCE_STOP -> checkForceStop(order)
             OP_INSTALL_FROM_PATH -> checkInstall(order)
             OP_SHELL -> checkShell(order)
             OP_LOGCAT -> checkLogcat(order)
@@ -158,6 +159,13 @@ class Executor(
         val pkg = order.args["package"]?.trim().orEmpty()
         if (pkg == OWN_PACKAGE) return "Link2Agents no se desinstala a sí mismo por el canal"
         if (!isFleetPackage(pkg)) return "desinstalar: solo paquetes de la flota ($pkg)"
+        return null
+    }
+
+    private fun checkForceStop(order: Order): String? {
+        val pkg = order.args["package"]?.trim().orEmpty()
+        if (pkg == OWN_PACKAGE) return "Link2Agents no se detiene a sí mismo por el canal"
+        if (!isFleetPackage(pkg)) return "force_stop: solo paquetes de la flota ($pkg)"
         return null
     }
 
@@ -300,6 +308,7 @@ class Executor(
             OP_GRANT_PERMISSION -> permission(order, grant = true)
             OP_REVOKE_PERMISSION -> permission(order, grant = false)
             OP_UNINSTALL -> uninstall(order)
+            OP_FORCE_STOP -> forceStop(order)
             OP_INSTALL_FROM_PATH -> installFromPath(order)
             OP_SHELL -> shell(order)
             OP_LOGCAT -> logcat(order)
@@ -430,6 +439,12 @@ class Executor(
         checkUninstall(order)?.let { return OrderResult(order.id, false, it) }
         val pkg = order.args["package"]?.trim().orEmpty()
         return runCommand(order, Commands.uninstall(pkg), "desinstalada $pkg")
+    }
+
+    private fun forceStop(order: Order): OrderResult {
+        checkForceStop(order)?.let { return OrderResult(order.id, false, it) }
+        val pkg = order.args["package"]?.trim().orEmpty()
+        return runCommand(order, Commands.forceStop(pkg), "detenida $pkg")
     }
 
     private fun installFromPath(order: Order): OrderResult {
@@ -691,6 +706,7 @@ class Executor(
         const val OP_GRANT_PERMISSION = "grant_permission"
         const val OP_REVOKE_PERMISSION = "revoke_permission"
         const val OP_UNINSTALL = "uninstall"
+        const val OP_FORCE_STOP = "force_stop"
         const val OP_INSTALL_FROM_PATH = "install_from_path"
         const val OP_SHELL = "shell"
         const val OP_LOGCAT = "logcat"
@@ -712,7 +728,7 @@ class Executor(
 
         val KNOWN_OPS = setOf(
             OP_LAUNCH_APP, OP_GRANT_PERMISSION, OP_REVOKE_PERMISSION,
-            OP_UNINSTALL, OP_INSTALL_FROM_PATH, OP_SHELL,
+            OP_UNINSTALL, OP_FORCE_STOP, OP_INSTALL_FROM_PATH, OP_SHELL,
             OP_LOGCAT, OP_TOMBSTONE, OP_TAP_INPUT, OP_SWIPE_INPUT,
             OP_INPUT_SEQUENCE,
         ) + SCREEN_OPS
