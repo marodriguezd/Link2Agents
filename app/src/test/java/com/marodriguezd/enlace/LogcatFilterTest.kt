@@ -152,6 +152,28 @@ class LogcatFilterTest {
     }
 
     @Test
+    fun `real A059 threadtime fixture filters by pid`() {
+        // Harvested 27 Dec 2026 from the real device during the
+        // PR #27 verification: 16 lines the new filter returned
+        // for Aura on the A059 (year-less threadtime, the format
+        // this device emits). Four of them, under Aura's pid
+        // 29680 with framework tags, name no package at all —
+        // they survive only through the pid rule; with an empty
+        // pid set exactly those four drop (critic finding F3:
+        // the format is pinned against the device, not assumed).
+        // trimEnd: the file's final newline would otherwise add
+        // an empty tail element to lines() and blur the counts.
+        val raw = javaClass.getResourceAsStream("/logcat-threadtime-a059.txt")!!
+            .bufferedReader().readText().trimEnd()
+        val aura = "com.marodriguezd.auratranscribe"
+        val withPids = LogcatFilter.filter(raw, aura, "main", 500, setOf(29680))
+        assertEquals(16, withPids.lines().size)
+        val degraded = LogcatFilter.filter(raw, aura, "main", 500, emptySet())
+        assertEquals(12, degraded.lines().size)
+        assertFalse(degraded.contains("WindowOnBackDispatcher"))
+    }
+
+    @Test
     fun `pidsOf does not leak into prefix-sharing packages`() {
         // The colon guard is load-bearing in the fleet: aura must
         // not inherit auratranscribe's pids (critic finding F4).

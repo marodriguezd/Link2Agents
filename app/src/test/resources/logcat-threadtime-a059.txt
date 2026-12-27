@@ -1,0 +1,16 @@
+12-27 10:25:15.963  4320  4370 I NT-AppEventTracker: Begin non-home task duration timing:TaskDuration(taskId=128, pkgName=com.marodriguezd.auratranscribe, userId=UserHandle{0}, beginTime=80168692, endTime=0, windowType=1, duration=0, state=2)
+12-27 10:25:15.968  4066  4096 W DynamicDDSService: appName is not found in cache: com.marodriguezd.auratranscribe
+12-27 10:25:15.978  4066  4134 I DynamicDDSService: handleMessage(ACTIVITY_INVOKE{appInfo=com.marodriguezd.auratranscribe isFullScreen=}true)
+12-27 10:25:15.982  2101  2121 I ANDR-PWR-OPT: GAMEPOWEROPT: sendEvents() 235: Start hint for app com.marodriguezd.auratranscribe/com.marodriguezd.auratranscribe.MainActivity/78, hintID : 4099, hintID hex : 1003 value: -1
+12-27 10:25:15.982  2101  2121 I ANDR-PWR-OPT: PowerAppClassifier: getAppType() 59: checking app [com.marodriguezd.auratranscribe] is type 1
+12-27 10:25:15.982  2101  2121 I ANDR-PWR-OPT: GAMEPOWEROPT: isGame() 359: com.marodriguezd.auratranscribe is Game = 1
+12-27 10:25:15.994  3740  6535 D TopAppSceneDetector: currentFocusApp=com.marodriguezd.auratranscribe
+12-27 10:25:16.003  3740  6535 D NearbyDetector: onTopActivityChanged: top class name: com.marodriguezd.auratranscribe.MainActivity
+12-27 10:25:16.004  3740  6535 D GameSceneDetector: onTopChanged=com.marodriguezd.auratranscribe, isBoostTypeGame=false, isCategoryGame=false, isTopGame=false
+12-27 10:25:16.010 29680 29680 D WindowOnBackDispatcher: setTopOnBackInvokedCallback (unwrapped): null
+12-27 10:25:16.024 29680 29680 D ViewRootImpl: Skipping stats log for color mode
+12-27 10:25:16.025  2231  2341 D Dolphin.LayerManager: Layer [VRI-Splash Screen com.marodriguezd.auratranscribe#9897] get pkg from AppInfo cache (uid=10250): com.android.systemui
+12-27 10:25:16.049 29680 29680 I Surface : Creating surface for consumer unnamed-29680-16 with slotExpansion=1 for 64 slots
+12-27 10:25:16.050 29680 29680 I Surface : Creating surface for consumer VRI[MainActivity]#16(BLAST Consumer)16 with slotExpansion=1 for 64 slots
+12-27 10:25:21.007  3740  6535 D ThermalMitigationStrategy: reEvaluate:  mPendingScenesInfo: scenes: [] app: com.marodriguezd.auratranscribe appCat: -1 level: 2 temp: 31 uid: 10633 pid: 29680 mScenesInfo: scenes: [] app: com.nothing.launcher appCat: -1 level: 2 temp: 31 uid: 10234 pid: 4320 sceneChange: false appChange: true levelChange: false
+12-27 10:25:21.008  3740  6535 D ThermalMitigationStrategy: notifyBufferRateLocked: com.marodriguezd.auratranscribe 29680 10633 -1 com.marodriguezd.auratranscribe -1
