@@ -29,6 +29,16 @@ class ExecutorTest {
         }
     }
 
+    private class QueueRunner(vararg results: ShellResult) : ShellRunner {
+        val commands = mutableListOf<List<String>>()
+        private val queue = ArrayDeque(results.toList())
+
+        override fun run(argv: List<String>, timeoutMs: Long): ShellResult {
+            commands += argv
+            return if (queue.isEmpty()) ShellResult(0, "", "") else queue.removeFirst()
+        }
+    }
+
     private class FailAfterRunner(private val failOnCall: Int) : ShellRunner {
         val commands = mutableListOf<List<String>>()
 
@@ -423,6 +433,32 @@ class ExecutorTest {
         val argv = runner.commands.single()
         assertEquals("logcat", argv[0])
         assertEquals("-t", argv[argv.size - 2])
+    }
+
+    @Test
+    fun `logcat main resolves the package pids before dumping`() {
+        val table = "  PID NAME\n 2000 com.marodriguezd.aura\n 3000 com.otra.app\n"
+        val dump = listOf(
+            "12-27 01:00:00.000  2000  2050 I LiteRtLlmBridge: initMs=4123",
+            "12-27 01:00:01.000  3000  3050 I OtraApp: ruido ajeno",
+        ).joinToString("\n")
+        val runner = QueueRunner(ShellResult(0, table, ""), ShellResult(0, dump, ""))
+        val result = executor(runner).execute(
+            order(
+                Executor.OP_LOGCAT,
+                "package" to "com.marodriguezd.aura",
+                "buffer" to "main",
+            ),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+        assertEquals(listOf("ps", "-A", "-o", "PID,NAME"), runner.commands[0])
+        assertEquals(
+            listOf("logcat", "-d", "-b", "main", "-v", "threadtime"),
+            runner.commands[1],
+        )
+        assertTrue(result.output.contains("initMs=4123"))
+        assertFalse(result.output.contains("ruido ajeno"))
     }
 
     @Test

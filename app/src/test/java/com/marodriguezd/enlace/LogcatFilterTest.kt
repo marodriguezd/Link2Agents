@@ -65,4 +65,59 @@ class LogcatFilterTest {
         assertEquals("", LogcatFilter.filter("nada que ver", pkg, "crash", 500))
         assertEquals("", LogcatFilter.filter("nada que ver", pkg, "main", 500))
     }
+
+    @Test
+    fun `main filter with pids keeps the app own tagged lines`() {
+        // The Aura M5 case (27 Dec 2026): the probe's lines carry
+        // its tag, never the package name — substring-only dropped
+        // them all; the pid set keeps them.
+        val raw = listOf(
+            "12-27 01:00:00.000  2000  2050 I LiteRtLlmBridge: initMs=4123",
+            "12-27 01:00:01.000  3000  3050 I OtraApp: ruido ajeno",
+            "12-27 01:00:02.000  2000  2000 I PostProcessor: pssKb=51200",
+        ).joinToString("\n")
+        val out = LogcatFilter.filter(raw, pkg, "main", 500, setOf(2000))
+        assertTrue(out.contains("initMs=4123"))
+        assertTrue(out.contains("pssKb=51200"))
+        assertFalse(out.contains("ruido ajeno"))
+    }
+
+    @Test
+    fun `main filter continuation lines follow their header verdict`() {
+        val raw = listOf(
+            "12-27 01:00:00.000  2000  2050 I LiteRtLlmBridge: primera línea",
+            "segunda línea del mismo mensaje, sin cabecera",
+            "12-27 01:00:01.000  3000  3050 I OtraApp: mensaje ajeno",
+            "continuación ajena que no debe pasar",
+        ).joinToString("\n")
+        val out = LogcatFilter.filter(raw, pkg, "main", 500, setOf(2000))
+        assertTrue(out.contains("segunda línea del mismo mensaje"))
+        assertFalse(out.contains("continuación ajena"))
+    }
+
+    @Test
+    fun `main filter with an empty pid set is the substring filter`() {
+        val raw = listOf(
+            "12-27 01:00:00.000  2000  2050 I LiteRtLlmBridge: initMs=4123",
+            "12-27 01:00:01.000  2000  2000 E AndroidRuntime: Process: $pkg, PID: 2000",
+        ).joinToString("\n")
+        val out = LogcatFilter.filter(raw, pkg, "main", 500, emptySet())
+        assertFalse(out.contains("initMs=4123"))
+        assertTrue(out.contains("Process: $pkg"))
+    }
+
+    @Test
+    fun `pidsOf resolves the main process and its sub-processes only`() {
+        val table = listOf(
+            "  PID NAME",
+            " 2000 $pkg",
+            " 2001 $pkg:llm",
+            " 3000 com.otra.app",
+            " 3001 com.otra.app:remote",
+            "línea basura sin pid",
+            "",
+        ).joinToString("\n")
+        assertEquals(setOf(2000, 2001), LogcatFilter.pidsOf(table, pkg))
+        assertEquals(emptySet<Int>(), LogcatFilter.pidsOf("", pkg))
+    }
 }

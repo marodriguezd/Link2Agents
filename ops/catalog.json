@@ -244,7 +244,7 @@
    },
    "gate": "shizuku",
    "name": "logcat",
-   "note": "Lectura acotada y de solo lectura del log del sistema para diagnóstico de caídas: un búfer con nombre (crash por defecto), ventana de tiempo opcional (minutes, máx 180) y tope de líneas devueltas (lines, máx 500; el búfer crash se filtra por registros completos del paquete, el main línea a línea). La salida total se recorta a 50000 caracteres. Nada de volcado ilimitado ni de otros paquetes: package es obligatorio y de la flota.",
+   "note": "Lectura acotada y de solo lectura del log del sistema para diagnóstico de caídas: un búfer con nombre (crash por defecto), ventana de tiempo opcional (minutes, máx 180) y tope de líneas devueltas (lines, máx 500; el búfer crash se filtra por registros completos del paquete; el main, por paquete Y por los PID vivos del paquete — sus líneas propias llevan etiquetas, no el nombre del paquete —, resueltos de la tabla de procesos al leer: las líneas de una encarnación muerta de la app solo pasan si nombran el paquete). La salida total se recorta a 50000 caracteres. Nada de volcado ilimitado ni de otros paquetes: package es obligatorio y de la flota.",
    "result": "text"
   },
   {

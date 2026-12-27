@@ -465,7 +465,10 @@ class Executor(
      * window, package filtering on the app side ([LogcatFilter])
      * and a hard character cap on what crosses the channel. The
      * read itself is logcat's dump mode under shell identity —
-     * read-only, and the package must be the fleet's.
+     * read-only, and the package must be the fleet's. Since 27 Dec
+     * 2026 the main buffer is filtered by package AND by the
+     * package's live process ids, so an app's own tagged lines
+     * (which never name the package) survive the filter.
      */
     private fun logcat(order: Order): OrderResult {
         checkLogcat(order)?.let { return OrderResult(order.id, false, it) }
@@ -477,6 +480,18 @@ class Executor(
             java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US)
                 .format(java.util.Date(System.currentTimeMillis() - it * 60_000L))
         }
+        // The main buffer is also filtered by process id: an app's
+        // own log lines carry its tags, not its package name, so a
+        // substring-only filter drops them (Aura's M5 probes). The
+        // pid set is resolved live from the process table; if that
+        // read fails, the set is empty and the filter behaves
+        // exactly as the substring-only one — never worse.
+        val pids = if (buffer == "main") {
+            val table = runner.run(Commands.processTable())
+            if (table.ok) LogcatFilter.pidsOf(table.stdout, pkg) else emptySet()
+        } else {
+            emptySet()
+        }
         val result = runner.run(Commands.logcat(buffer, since))
         if (result.timedOut) {
             return OrderResult(order.id, false, "tiempo agotado leyendo logcat")
@@ -485,7 +500,7 @@ class Executor(
             val output = (result.stdout + result.stderr).trim().take(MAX_OUTPUT_CHARS)
             return OrderResult(order.id, false, "logcat falló (código ${result.exitCode})", output)
         }
-        val filtered = LogcatFilter.filter(result.stdout, pkg, buffer, lines)
+        val filtered = LogcatFilter.filter(result.stdout, pkg, buffer, lines, pids)
         return if (filtered.isBlank()) {
             val window = if (minutes != null) " en los últimos $minutes min" else ""
             OrderResult(order.id, true, "sin líneas de $pkg en el búfer $buffer$window")
