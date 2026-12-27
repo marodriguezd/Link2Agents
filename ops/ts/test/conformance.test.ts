@@ -75,6 +75,7 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
     permission: "android.permission.POST_NOTIFICATIONS",
   },
   uninstall: { package: "com.marodriguezd.aura" },
+  force_stop: { package: "com.marodriguezd.aura" },
   install_from_path: { path: "/data/local/tmp/enlace/aura.apk" },
   shell: { command: "device_info" },
   screen_tree: {},

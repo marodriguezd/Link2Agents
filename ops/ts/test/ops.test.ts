@@ -15,6 +15,7 @@ import {
   tap,
   typeText,
   uninstall,
+  forceStop,
 } from "../src/ops.js";
 import {
   bridgeAckFrame,
@@ -97,6 +98,9 @@ test("cada raíl roto produce error en el validador", () => {
   assert.ok(validateCommand("uninstall", { package: "com.example.app" }).length > 0);
   // neverOwn: Enlace no se desinstala a sí mismo
   assert.ok(validateCommand("uninstall", { package: "com.marodriguezd.enlace" }).length > 0);
+  assert.ok(validateCommand("force_stop", { package: "com.example.app" }).length > 0);
+  // neverOwn: Enlace tampoco se detiene a sí mismo
+  assert.ok(validateCommand("force_stop", { package: "com.marodriguezd.enlace" }).length > 0);
   // install_from_path: .apk y sin ".."
   assert.ok(validateCommand("install_from_path", { path: "/cache/a.zip" }).length > 0);
   assert.ok(validateCommand("install_from_path", { path: "/cache/../a.apk" }).length > 0);
@@ -153,6 +157,7 @@ test("los constructores lanzan en construcción si el raíl se rompe", () => {
     revokePermission({ package: "com.example.app", permission: "android.permission.CAMERA" }),
   );
   assert.throws(() => uninstall({ package: "com.marodriguezd.enlace" }));
+  assert.throws(() => forceStop({ package: "com.marodriguezd.enlace" }));
   assert.throws(() => installFromPath({ path: "/cache/../a.apk" }));
   assert.throws(() => installFromPath({ path: "/cache/a.zip" }));
   assert.throws(() => tap({ x: -1, y: 0 }));

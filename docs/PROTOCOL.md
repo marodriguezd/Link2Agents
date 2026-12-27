@@ -165,6 +165,7 @@ desconocida = `ok:false`):
 | `launch_app` | `package` | Cualquier app instalada |
 | `grant_permission` / `revoke_permission` | `package`, `permission` | Solo paquetes de la flota (`com.marodriguezd.*`); permiso con formato válido |
 | `uninstall` | `package` | Solo flota, y **nunca** `com.marodriguezd.enlace` |
+| `force_stop` | `package` | Parada forzada (`am force-stop`): detiene los procesos y servicios de la app y la saca del primer plano. Solo flota, y **nunca** `com.marodriguezd.enlace` — pararlo mataría el canal a mitad de orden. Para cerrar una app de pruebas atascada sin gestos |
 | `install_from_path` | `path` | Solo rutas bajo los directorios permitidos (caché de la app, `/data/local/tmp/enlace`) y ficheros `.apk` |
 | `shell` | `command` | Solo comandos **con nombre** del catálogo (sin texto libre): `device_info`, `fleet_packages`, `battery`, `storage` |
 | `screen_tree` | — | Árbol de la ventana activa por accesibilidad (tope 400 nodos); el texto de un campo de contraseña **nunca** sale del teléfono (sale `•••`) |

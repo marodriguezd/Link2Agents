@@ -58,6 +58,9 @@ export const ARG_RULES: Readonly<Record<string, Readonly<Record<string, ArgRule>
   uninstall: {
     package: { ...FLEET_PACKAGE_ARG, neverOwn: true },
   },
+  force_stop: {
+    package: { ...FLEET_PACKAGE_ARG, neverOwn: true },
+  },
   install_from_path: {
     // En cliente solo se comprueba lo comprobable (.apk y sin "..");
     // los directorios permitidos los valida la app.
