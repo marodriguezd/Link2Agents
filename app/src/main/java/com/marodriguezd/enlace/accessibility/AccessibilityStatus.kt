@@ -90,7 +90,8 @@ object AccessibilityStatus {
         State.ENABLED_NOT_CONNECTED ->
             "servicio de accesibilidad activado en Ajustes pero no conectado: " +
                 "tras un cierre el sistema no lo revincula solo; " +
-                "desactívalo y vuelve a activarlo en Ajustes"
+                "Enlace lo reintenta por sí mismo en unos minutos; " +
+                "si persiste, desactívalo y vuelve a activarlo en Ajustes"
         State.NOT_ENABLED ->
             "servicio de accesibilidad no activo (se concede en Ajustes del sistema)"
     }
