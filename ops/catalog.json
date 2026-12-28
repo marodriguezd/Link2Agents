@@ -204,6 +204,7 @@
    },
    "gate": "accessibility",
    "name": "type_text",
+   "note": "Escribe en el campo con el foco con semántica ACTION_SET_TEXT: SUSTITUYE el contenido ENTERO del campo, no inserta en el cursor ni añade al final (medido el 28 dic 2026 editando un JSON en un editor: dos intentos sustituyeron todo el contenido). Quien necesite editar sin sustituir debe leer el contenido actual (el árbol de pantalla lo expone en los nodos editables) y enviar el texto completo resultante. Rechazado si el campo es de contraseña (raíl de texto, mecanizado en el ejecutor y en la pasarela); máx 500 caracteres.",
    "result": "text"
   },
   {
