@@ -290,6 +290,7 @@ class EnlaceService : Service() {
                 },
                 runner = shellRunner,
                 history = history,
+                canRun = { ShizukuGate.isReady() },
             )
 
         val ticker = Executors.newSingleThreadScheduledExecutor()

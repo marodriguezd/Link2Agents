@@ -41,18 +41,31 @@ class AccessibilityRebinder(
     private val history: OperationHistory,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val policy: AccessibilityRebindPolicy = AccessibilityRebindPolicy(),
+    private val canRun: () -> Boolean = { true },
 ) {
 
     /** One presence tick: maybe attempt a rebind. Never throws. */
-    fun tick() {
+    fun tick() = runCatching {
+        // The shell route is the only way to write the setting; if
+        // it is down, do not even feed the policy — attempts spent
+        // on commands that never ran would burn the budget and
+        // leave the self-healing silently dead (fresh critic,
+        // PR #36, H-1). Same gate the Executor and BridgeManager
+        // already receive.
+        if (!canRun()) return@runCatching
         val current = state()
-        if (!policy.onState(current, nowMs())) return
+        if (!policy.onState(current, nowMs())) return@runCatching
+        // The owner may have toggled by hand in the milliseconds
+        // since the state was read: re-check before writing.
+        if (state() != AccessibilityStatus.State.ENABLED_NOT_CONNECTED) return@runCatching
         val list = currentList()
         val result = runner.run(
             Commands.accessibilityRebind(
                 withoutOwn = withoutOwnComponent(list),
                 withOwn = withOwnComponent(list),
+                ownComponent = ownComponent(),
             ),
+            timeoutMs = REBIND_TIMEOUT_MS,
         )
         history.record(
             OperationHistory.Entry(
@@ -75,6 +88,9 @@ class AccessibilityRebinder(
 
     companion object {
 
+        /** Two settings writes do not need the shell default minute. */
+        private const val REBIND_TIMEOUT_MS = 15_000L
+
         /** Our component in absolute flattened form. */
         fun ownComponent(): String =
             "${AccessibilityStatus.SERVICE_PACKAGE}/${AccessibilityStatus.SERVICE_CLASS}"
@@ -90,15 +106,8 @@ class AccessibilityRebinder(
         private fun entries(list: String?): List<String> =
             list?.split(':')?.filter { it.isNotBlank() } ?: emptyList()
 
-        private fun isOwn(entry: String): Boolean {
-            val slash = entry.indexOf('/')
-            if (slash <= 0) return false
-            val pkg = entry.substring(0, slash)
-            var cls = entry.substring(slash + 1)
-            if (cls.startsWith(".")) cls = pkg + cls
-            return pkg == AccessibilityStatus.SERVICE_PACKAGE &&
-                cls == AccessibilityStatus.SERVICE_CLASS
-        }
+        private fun isOwn(entry: String): Boolean =
+            AccessibilityStatus.isOwnComponent(entry)
     }
 }
 

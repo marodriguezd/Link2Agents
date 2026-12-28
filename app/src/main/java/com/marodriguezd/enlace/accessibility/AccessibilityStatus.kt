@@ -14,7 +14,9 @@ import android.provider.Settings
  * - [ENABLED_NOT_CONNECTED]: Settings shows the switch ON, but the
  *   system has not bound the service — the classic state after the
  *   app crashed or was force-stopped: Android keeps the switch and
- *   does not rebind on its own. The owner must toggle it off and on.
+ *   does not rebind on its own. The app retries the off/on toggle
+ *   itself (AccessibilityRebinder); the owner's manual toggle in
+ *   Settings is the fallback.
  * - [CONNECTED]: the live service instance exists; screen ops work.
  *
  * Detection is operational: [CONNECTED] comes from the live instance
@@ -60,14 +62,22 @@ object AccessibilityStatus {
      */
     fun isOurServiceListed(enabledServices: String?): Boolean {
         if (enabledServices.isNullOrBlank()) return false
-        return enabledServices.split(':').any { entry ->
-            val slash = entry.indexOf('/')
-            if (slash <= 0) return@any false
-            val pkg = entry.substring(0, slash)
-            var cls = entry.substring(slash + 1)
-            if (cls.startsWith(".")) cls = pkg + cls
-            pkg == SERVICE_PACKAGE && cls == SERVICE_CLASS
-        }
+        return enabledServices.split(':').any { isOwnComponent(it) }
+    }
+
+    /**
+     * Whether ONE flattened list entry is our component (absolute
+     * or package-relative class form). The single matcher: the
+     * state evaluation and the rebinder's list surgery both use
+     * it, so they can never drift apart (fresh critic, PR #36).
+     */
+    fun isOwnComponent(entry: String): Boolean {
+        val slash = entry.indexOf('/')
+        if (slash <= 0) return false
+        val pkg = entry.substring(0, slash)
+        var cls = entry.substring(slash + 1)
+        if (cls.startsWith(".")) cls = pkg + cls
+        return pkg == SERVICE_PACKAGE && cls == SERVICE_CLASS
     }
 
     /** The state as the running app sees it right now. */

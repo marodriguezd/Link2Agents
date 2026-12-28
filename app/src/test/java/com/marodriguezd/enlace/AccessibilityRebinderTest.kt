@@ -121,12 +121,93 @@ class AccessibilityRebinderTest {
         rebinder.tick()
         assertEquals(1, runner.commands.size)
         val argv = runner.commands.single()
-        assertEquals(other, argv[argv.size - 2])
-        assertEquals("$other:$own", argv[argv.size - 1])
+        assertEquals(other, argv[argv.size - 3])
+        assertEquals("$other:$own", argv[argv.size - 2])
+        assertEquals(own, argv[argv.size - 1])
         val entries = history.load()
         assertEquals(1, entries.size)
         assertEquals("accessibility_rebind", entries.single().op)
         assertTrue(entries.single().ok)
+    }
+
+    @Test
+    fun `entries without a slash are foreign and preserved verbatim`() {
+        val malformed = "entrada-sin-barra"
+        assertEquals(
+            malformed,
+            AccessibilityRebinder.withoutOwnComponent("$malformed:$own"),
+        )
+        assertEquals(
+            "$malformed:$own",
+            AccessibilityRebinder.withOwnComponent(malformed),
+        )
+    }
+
+    @Test
+    fun `rebind command is the exact script with values as positional args`() {
+        assertEquals(
+            listOf(
+                "sh",
+                "-c",
+                "settings put secure enabled_accessibility_services \"\$1\"; " +
+                    "settings put secure enabled_accessibility_services \"\$2\"; " +
+                    "settings get secure enabled_accessibility_services | grep -qF \"\$3\" || " +
+                    "settings put secure enabled_accessibility_services \"\$2\"",
+                "sh",
+                "SIN",
+                "CON",
+                "PROPIO",
+            ),
+            com.marodriguezd.enlace.executor.Commands.accessibilityRebind("SIN", "CON", "PROPIO"),
+        )
+    }
+
+    @Test
+    fun `with the shell route down no attempt is spent and none is recorded`() {
+        val runner = FakeRunner()
+        val history = OperationHistory(File(tmp.root, "history.jsonl"))
+        var routeUp = false
+        var now = 0L
+        val rebinder = AccessibilityRebinder(
+            state = { State.ENABLED_NOT_CONNECTED },
+            currentList = { own },
+            runner = runner,
+            history = history,
+            nowMs = { now },
+            policy = AccessibilityRebindPolicy(badTicksToAct = 2, cooldownMs = 0),
+            canRun = { routeUp },
+        )
+        // La ruta caída no alimenta ni la política: ticks inertes.
+        repeat(4) { rebinder.tick(); now += 30_000 }
+        assertTrue(runner.commands.isEmpty())
+        assertTrue(history.load().isEmpty())
+        // Al volver la ruta, la persistencia cuenta desde cero.
+        routeUp = true
+        rebinder.tick()
+        assertTrue(runner.commands.isEmpty())
+        now += 30_000
+        rebinder.tick()
+        assertEquals(1, runner.commands.size)
+    }
+
+    @Test
+    fun `tick is inert when the owner has it off or it is already connected`() {
+        val runner = FakeRunner()
+        val history = OperationHistory(File(tmp.root, "history.jsonl"))
+        var state = State.NOT_ENABLED
+        val rebinder = AccessibilityRebinder(
+            state = { state },
+            currentList = { own },
+            runner = runner,
+            history = history,
+            nowMs = { 0L },
+            policy = AccessibilityRebindPolicy(badTicksToAct = 1, cooldownMs = 0),
+        )
+        rebinder.tick()
+        state = State.CONNECTED
+        rebinder.tick()
+        assertTrue(runner.commands.isEmpty())
+        assertTrue(history.load().isEmpty())
     }
 
     @Test
