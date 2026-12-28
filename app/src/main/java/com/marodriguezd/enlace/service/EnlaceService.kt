@@ -779,8 +779,11 @@ class EnlaceService : Service() {
     }
 
     private fun startForegroundCompat(notification: Notification) {
+        // specialUse (28 Dec 2026): the dataSync type's daily quota
+        // killed this process on the owner's phone — see the
+        // manifest note. A permanent listener is specialUse.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
