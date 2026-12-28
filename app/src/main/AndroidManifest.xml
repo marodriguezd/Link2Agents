@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Survival (F1): come back after a reboot or an app update if the
@@ -49,10 +49,24 @@
             </intent-filter>
         </activity>
 
+        <!-- specialUse, not dataSync (28 Dec 2026, measured on the
+             owner's phone): dataSync carries a daily runtime quota
+             and stop timeouts since Android 15, meant for bounded
+             transfers. This service is a permanent listener; when
+             the quota ran out the system crashed the process
+             (ForegroundServiceStartNotAllowedException: "Time limit
+             already exhausted for foreground service type
+             dataSync"), taking the accessibility service down with
+             it. specialUse is the type for a service that must run
+             indefinitely and fits no other type. -->
         <service
             android:name=".service.EnlaceService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Permanent paired-agent device channel: a listener bound to the phone's Tailscale address through which the device owner's authorized agent operates this phone. It must run indefinitely; no other foreground service type permits that." />
+        </service>
 
         <!-- Accessibility (F2 piece 3): the second screen path. Only
              the system can enable it, from Accessibility settings. -->
