@@ -189,6 +189,7 @@
    },
    "gate": "accessibility",
    "name": "swipe",
+   "note": "Deslizamiento por gesto de accesibilidad. NO desplaza vistas Flutter en el A059, medido tres veces (23 y 27 dic 2026: trazo simple, trazo densificado cada ≤10 px y trazo en dos fases pulsar-sostener-mover; desplazamiento cero en las tres, en la lista de Mountain), mientras el mismo gesto por swipe_input desplazó la misma lista más de una pantalla: la diferencia está en la fuente del evento (gesto de accesibilidad frente a input inyectado), no en la trayectoria. Para vistas Flutter, la vía es swipe_input (o input_sequence); este op queda para vistas nativas.",
    "result": "text"
   },
   {
@@ -330,7 +331,7 @@
    },
    "gate": "shizuku",
    "name": "swipe_input",
-   "note": "El deslizamiento hermano de tap_input: inyección input swipe bajo identidad shell, mismas validaciones contra las métricas reales de la pantalla. CARTA DEL DUEÑO (26 dic 2026): Enlace es las manos y los ojos del agente en su Android — las superficies de consentimiento del sistema se operan por defecto vía Enlace, sin OK en el momento (autorización permanente del 26 dic, que deroga la cautela del 23 dic). Fuera del alcance por defecto, siempre a Miguel: las verificaciones (códigos de un solo uso, identidad) y lo muy sensible (credenciales, pagos y equivalentes).",
+   "note": "El deslizamiento hermano de tap_input: inyección input swipe bajo identidad shell, mismas validaciones contra las métricas reales de la pantalla. Es la vía que SÍ desplaza vistas Flutter (medido el 27 dic 2026 en la lista de Mountain), a diferencia del swipe por gesto de accesibilidad. CARTA DEL DUEÑO (26 dic 2026): Enlace es las manos y los ojos del agente en su Android — las superficies de consentimiento del sistema se operan por defecto vía Enlace, sin OK en el momento (autorización permanente del 26 dic, que deroga la cautela del 23 dic). Fuera del alcance por defecto, siempre a Miguel: las verificaciones (códigos de un solo uso, identidad) y lo muy sensible (credenciales, pagos y equivalentes).",
    "result": "text"
   },
   {
