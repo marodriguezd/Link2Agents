@@ -329,7 +329,7 @@ La app confirma el arranque y **cada chunk** (`upload_ack` con
 tamaño y SHA-256: solo entonces el fichero pasa a la bandeja de
 subidas (un directorio permitido para `install_from_path`) y el ack
 devuelve su `path`, listo para la orden de instalación. Nombre
-saneado (solo basename `.apk`), tope de 200 MB, secuencia estricta;
+saneado (solo basename `.apk`), tope de 2 GiB, secuencia estricta;
 un error aborta la subida y borra el parcial. La subida completada
 queda registrada en el historial visible como `upload_apk`.
 
@@ -368,7 +368,12 @@ tramas de texto conservan su tope de 64 KiB; las binarias tienen
 el suyo (1 MiB + cabecera). Sin el anuncio `binary`, todo sigue
 como en la vía original: despliegues escalonados no se rompen.
 La verificación de tamaño + SHA-256 en `upload_finish` y el tope
-de 200 MB son idénticos en ambas vías.
+de 2 GiB son idénticos en ambas vías. El SHA-256 se alimenta en
+streaming al escribir cada chunk (un duplicado re-confirmado no
+lo realimenta), así que verificar no relee el fichero; y el
+fichero verificado aterriza en la bandeja por renombrado, no por
+copia. El emisor Python también va en streaming desde disco:
+ni el payload ni su hash cargan el fichero entero en RAM.
 
 ## Descargas (pieza 3 de F2)
 

@@ -39,10 +39,11 @@ pre-F3 route (base64, ack-per-chunk stop-and-wait) measured
 ~42–56 KB/s — an 86 MB debug APK took ~25–30 minutes — and was
 retired by F3 on 23 Dec 2026; citing ~56 KB/s as the current
 figure is drift. Throughput figures here are dated on purpose:
-re-measure before planning a transfer around them. What still
-decides where bulk bytes may travel today is the upload size
-cap (200 MB) — a payload above it is refused at any speed
-until the large-payloads work lifts it:
+re-measure before planning a transfer around them. The upload size
+cap decided where bulk bytes could travel until 28 Dec 2026
+(200 MB — a payload above it was refused at any speed); the
+large-payloads loop lifted it to 2 GiB that day, with the
+SHA-256 verified in streaming, so the cap no longer decides:
 
 - **Authorized exception (the device owner's call, 22 Dec
   2026, 20:30):** ADB may be used **only to transfer/install
@@ -66,6 +67,13 @@ until the large-payloads work lifts it:
   large-payloads loop removes the cap and keeps pushing the
   rate — each step retires one of the exception's reasons to
   exist.*
+  *Dated note (28 Dec 2026): the cap is lifted — uploads now
+  accept up to 2 GiB with the SHA-256 fed in streaming and a
+  streaming sender, so the exception's only remaining trigger
+  is its original one: a transfer whose MEASURED time would
+  run to hours. The loop's remaining work (generic verified
+  delivery to a destination, path tuning) keeps retiring the
+  exception's reasons to exist.*
 - Small APKs and every other operation stay on the channel;
   uploads there are idempotent (a lost chunk ack is resent, the
   phone re-acks without rewriting, the final SHA-256 rules).

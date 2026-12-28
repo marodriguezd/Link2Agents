@@ -74,6 +74,38 @@ class DeviceError(Exception):
     """La operación no pudo completarse (transporte o respuesta de la app)."""
 
 
+class _FileSource:
+    """Un fichero local leído por trozos desde disco (streaming).
+
+    El emisor cargaba el payload entero en RAM (`read_bytes`):
+    con modelos de cientos de MB — y el tope de subida ya en
+    2 GiB — el patrón no escala. El sha256 también se calcula
+    en streaming, en la misma pasada que abre el fichero.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._fh = path.open("rb")
+        try:
+            self.size = path.stat().st_size
+            digest = hashlib.sha256()
+            while True:
+                block = self._fh.read(1024 * 1024)
+                if not block:
+                    break
+                digest.update(block)
+            self.sha256 = digest.hexdigest()
+        except BaseException:
+            self._fh.close()
+            raise
+
+    def read(self, offset: int, length: int) -> bytes:
+        self._fh.seek(offset)
+        return self._fh.read(length)
+
+    def close(self) -> None:
+        self._fh.close()
+
+
 class DeviceSession:
     def __init__(self, config: ClientConfig, token: str) -> None:
         self.config = config
@@ -400,7 +432,7 @@ class DeviceSession:
 
     async def upload_apk(self, local_path: Path) -> str:
         """Sube un APK en trozos verificados; devuelve la ruta en el teléfono."""
-        data = local_path.read_bytes()
+        source = _FileSource(local_path)
         upload_id = uuid.uuid4().hex
         queue: asyncio.Queue = asyncio.Queue()
         self._upload_acks[upload_id] = queue
@@ -411,8 +443,8 @@ class DeviceSession:
                         "type": "upload_start",
                         "uploadId": upload_id,
                         "fileName": local_path.name,
-                        "sizeBytes": len(data),
-                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "sizeBytes": source.size,
+                        "sha256": source.sha256,
                     }
                 )
             )
@@ -420,9 +452,9 @@ class DeviceSession:
             if not ack.get("ok"):
                 raise DeviceError(f"subida rechazada: {ack.get('detail')}")
             if ack.get("binary"):
-                await self._upload_binary(data, upload_id, queue)
+                await self._upload_binary(source, upload_id, queue)
             else:
-                await self._upload_legacy(data, upload_id, queue)
+                await self._upload_legacy(source, upload_id, queue)
             await self._ws.send(
                 json.dumps({"type": "upload_finish", "uploadId": upload_id})
             )
@@ -432,12 +464,13 @@ class DeviceSession:
             return str(ack.get("path") or "")
         finally:
             self._upload_acks.pop(upload_id, None)
+            source.close()
 
-    async def _upload_legacy(self, data: bytes, upload_id: str, queue: asyncio.Queue) -> None:
+    async def _upload_legacy(self, source: _FileSource, upload_id: str, queue: asyncio.Queue) -> None:
         """La vía original: base64 en tramas de texto, ack por chunk."""
         seq = 0
-        for start in range(0, len(data), CHUNK_BYTES):
-                chunk = data[start : start + CHUNK_BYTES]
+        for start in range(0, source.size, CHUNK_BYTES):
+                chunk = source.read(start, CHUNK_BYTES)
                 frame = json.dumps(
                     {
                         "type": "upload_chunk",
@@ -464,7 +497,7 @@ class DeviceSession:
                         )
                 seq += 1
 
-    async def _upload_binary(self, data: bytes, upload_id: str, queue: asyncio.Queue) -> None:
+    async def _upload_binary(self, source: _FileSource, upload_id: str, queue: asyncio.Queue) -> None:
         """La vía rápida (F3): tramas binarias y ventana con ack acumulativo.
 
         Cada trama es [16 B id][4 B seq big-endian][datos en crudo].
@@ -476,7 +509,7 @@ class DeviceSession:
         escrito es inocuo (la app lo re-confirma sin reescribir).
         """
         uid = uuid.UUID(upload_id).bytes
-        total = (len(data) + BINARY_CHUNK_BYTES - 1) // BINARY_CHUNK_BYTES
+        total = (source.size + BINARY_CHUNK_BYTES - 1) // BINARY_CHUNK_BYTES
         sent = 0
         acked = 0
         stalls = 0
@@ -485,7 +518,7 @@ class DeviceSession:
                 sent < total
                 and (sent - acked) * BINARY_CHUNK_BYTES < UPLOAD_WINDOW_BYTES
             ):
-                chunk = data[sent * BINARY_CHUNK_BYTES : (sent + 1) * BINARY_CHUNK_BYTES]
+                chunk = source.read(sent * BINARY_CHUNK_BYTES, BINARY_CHUNK_BYTES)
                 await self._ws.send(uid + sent.to_bytes(4, "big") + chunk)
                 sent += 1
             try:
