@@ -199,7 +199,7 @@ class UploadManager(
         }
         inboxDir.mkdirs()
         val target = File(inboxDir, session.fileName)
-        // Same filesystem (both dirs live under the app's files):
+        // Same filesystem (both dirs live under the app's cacheDir):
         // a rename lands the file whole; a copy would move every
         // byte a second time. Fall back to copying if the rename
         // refuses (it should not, here).

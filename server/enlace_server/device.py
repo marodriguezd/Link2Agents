@@ -85,14 +85,18 @@ class _FileSource:
 
     def __init__(self, path: Path) -> None:
         self._fh = path.open("rb")
-        self.size = path.stat().st_size
-        digest = hashlib.sha256()
-        while True:
-            block = self._fh.read(1024 * 1024)
-            if not block:
-                break
-            digest.update(block)
-        self.sha256 = digest.hexdigest()
+        try:
+            self.size = path.stat().st_size
+            digest = hashlib.sha256()
+            while True:
+                block = self._fh.read(1024 * 1024)
+                if not block:
+                    break
+                digest.update(block)
+            self.sha256 = digest.hexdigest()
+        except BaseException:
+            self._fh.close()
+            raise
 
     def read(self, offset: int, length: int) -> bytes:
         self._fh.seek(offset)
