@@ -118,6 +118,9 @@ class AccessibilityGateway : ScreenGateway {
         try {
             // The text rail, mechanized at the last possible point too:
             // never type into a password field.
+            // Semantics, declared in the catalog: ACTION_SET_TEXT
+            // REPLACES the field's whole content — it does not
+            // insert at the cursor (measured 28 Dec 2026).
             if (focus.isPassword) return TypeOutcome.PasswordField
             val args = Bundle().apply {
                 putCharSequence(
