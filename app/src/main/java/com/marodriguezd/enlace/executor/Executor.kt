@@ -135,6 +135,7 @@ class Executor(
             OP_SHELL -> checkShell(order)
             OP_LOGCAT -> checkLogcat(order)
             OP_TOMBSTONE -> checkTombstone(order)
+            OP_MEMINFO -> checkMeminfo(order)
             OP_TAP_INPUT -> checkInputTap(order)
             OP_SWIPE_INPUT -> checkInputSwipe(order)
             OP_INPUT_SEQUENCE -> checkInputSequence(order)
@@ -213,6 +214,15 @@ class Executor(
         val pkg = order.args["package"]?.trim().orEmpty()
         return if (!isFleetPackage(pkg)) {
             "tombstone: solo paquetes de la flota ($pkg)"
+        } else {
+            null
+        }
+    }
+
+    private fun checkMeminfo(order: Order): String? {
+        val pkg = order.args["package"]?.trim().orEmpty()
+        return if (!isFleetPackage(pkg)) {
+            "meminfo: solo paquetes de la flota ($pkg)"
         } else {
             null
         }
@@ -313,6 +323,7 @@ class Executor(
             OP_SHELL -> shell(order)
             OP_LOGCAT -> logcat(order)
             OP_TOMBSTONE -> tombstone(order)
+            OP_MEMINFO -> meminfo(order)
             OP_TAP_INPUT -> tapInput(order)
             OP_SWIPE_INPUT -> swipeInput(order)
             OP_INPUT_SEQUENCE -> inputSequence(order)
@@ -562,6 +573,25 @@ class Executor(
         }
     }
 
+    private fun meminfo(order: Order): OrderResult {
+        checkMeminfo(order)?.let { return OrderResult(order.id, false, it) }
+        val pkg = order.args["package"]?.trim().orEmpty()
+        val result = runner.run(Commands.meminfo(pkg))
+        val output = (result.stdout + result.stderr).trim()
+        if (result.timedOut) {
+            return OrderResult(order.id, false, "tiempo agotado leyendo meminfo")
+        }
+        if (!result.ok) {
+            return OrderResult(
+                order.id,
+                false,
+                "meminfo falló (código ${result.exitCode})",
+                output.take(MAX_OUTPUT_CHARS),
+            )
+        }
+        return OrderResult(order.id, true, "meminfo de $pkg", capLog(output))
+    }
+
     private fun tapInput(order: Order): OrderResult {
         checkInputTap(order)?.let { return OrderResult(order.id, false, it) }
         val x = inputCoordinate(order, "x", horizontal = true)!!
@@ -711,6 +741,7 @@ class Executor(
         const val OP_SHELL = "shell"
         const val OP_LOGCAT = "logcat"
         const val OP_TOMBSTONE = "tombstone"
+        const val OP_MEMINFO = "meminfo"
         const val OP_TAP_INPUT = "tap_input"
         const val OP_SWIPE_INPUT = "swipe_input"
         const val OP_INPUT_SEQUENCE = "input_sequence"
@@ -729,7 +760,7 @@ class Executor(
         val KNOWN_OPS = setOf(
             OP_LAUNCH_APP, OP_GRANT_PERMISSION, OP_REVOKE_PERMISSION,
             OP_UNINSTALL, OP_FORCE_STOP, OP_INSTALL_FROM_PATH, OP_SHELL,
-            OP_LOGCAT, OP_TOMBSTONE, OP_TAP_INPUT, OP_SWIPE_INPUT,
+            OP_LOGCAT, OP_TOMBSTONE, OP_MEMINFO, OP_TAP_INPUT, OP_SWIPE_INPUT,
             OP_INPUT_SEQUENCE,
         ) + SCREEN_OPS
 
@@ -737,7 +768,7 @@ class Executor(
         const val MAX_TYPE_CHARS = 500
         const val MAX_TREE_CHARS = 55_000
 
-        /** Bounds of the evidence reads (`logcat` / `tombstone`). */
+        /** Bounds of the evidence reads (`logcat` / `tombstone` / `meminfo`). */
         const val MAX_LOG_CHARS = 50_000
         const val MAX_LOG_LINES = 500
         const val DEFAULT_LOG_LINES = 200

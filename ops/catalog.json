@@ -278,6 +278,20 @@
   },
   {
    "args": {
+    "package": {
+     "fleet": true,
+     "pattern": "package",
+     "required": true,
+     "type": "string"
+    }
+   },
+   "gate": "shizuku",
+   "name": "meminfo",
+   "note": "La memoria de un paquete de la flota (solo lectura): dumpsys meminfo del paquete, recortado a 50000 caracteres — el TOTAL PSS y el desglose con el que se mide la residencia en memoria (la deuda M5-4 de Aura: el PSS no tenía ninguna op). El paquete viaja como elemento argv validado, nunca interpolado en un comando.",
+   "result": "text"
+  },
+  {
+   "args": {
     "x": {
      "max": 20000,
      "min": 0,
