@@ -29,7 +29,7 @@ KNOWN_OPS = {
     "ping", "launch_app", "grant_permission", "revoke_permission",
     "uninstall", "force_stop", "install_from_path", "shell", "screen_tree", "tap",
     "swipe", "type_text", "press_key", "screenshot",
-    "logcat", "tombstone", "tap_input", "swipe_input", "input_sequence",
+    "logcat", "tombstone", "meminfo", "tap_input", "swipe_input", "input_sequence",
 }
 
 # The fake's mirror of the bridge catalog (ops/catalog.json

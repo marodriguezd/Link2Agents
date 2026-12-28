@@ -577,6 +577,11 @@ class DeviceSession:
         result = await self.order_checked("tombstone", {"package": package})
         return str(result.get("output") or "")
 
+    async def meminfo(self, package: str) -> str:
+        """La memoria del paquete (dumpsys meminfo: TOTAL PSS y desglose)."""
+        result = await self.order_checked("meminfo", {"package": package})
+        return str(result.get("output") or "")
+
     async def force_stop(self, package: str) -> dict:
         """Parada forzada de una app de la flota (am force-stop).
 

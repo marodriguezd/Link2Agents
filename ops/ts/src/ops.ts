@@ -42,6 +42,7 @@ export type OpName =
   | "screenshot"
   | "logcat"
   | "tombstone"
+  | "meminfo"
   | "tap_input"
   | "swipe_input"
   | "input_sequence";
@@ -184,6 +185,13 @@ export function tombstone(args: TombstoneArgs): Command<TombstoneArgs> {
   return { op: "tombstone", args };
 }
 
+export type MeminfoArgs = TombstoneArgs;
+
+export function meminfo(args: MeminfoArgs): Command<MeminfoArgs> {
+  assertValidCommand("meminfo", args);
+  return { op: "meminfo", args };
+}
+
 export function tapInput(args: TapInputArgs): Command<TapInputArgs> {
   assertValidCommand("tap_input", args);
   return { op: "tap_input", args };
@@ -223,6 +231,7 @@ export const BUILDERS = {
   screenshot: () => screenshot(),
   logcat: (args: LogcatArgs) => logcat(args),
   tombstone: (args: TombstoneArgs) => tombstone(args),
+  meminfo: (args: MeminfoArgs) => meminfo(args),
   tap_input: (args: TapInputArgs) => tapInput(args),
   swipe_input: (args: SwipeInputArgs) => swipeInput(args),
   input_sequence: (args: InputSequenceArgs) => inputSequence(args),

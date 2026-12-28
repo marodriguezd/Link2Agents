@@ -125,6 +125,16 @@ object Commands {
      * package arrives as $1 (already validated against the strict
      * package pattern), never interpolated into the script.
      */
+    /**
+     * Memory snapshot of one package, for the `meminfo` operation:
+     * `dumpsys meminfo <pkg>` (TOTAL PSS and the breakdown — the
+     * residency measurement the M5-4 debt needs). The package is a
+     * bare argv element, already validated fleet + strict pattern,
+     * never interpolated into a script.
+     */
+    fun meminfo(packageName: String): List<String> =
+        listOf("dumpsys", "meminfo", packageName)
+
     fun latestTombstone(packageName: String): List<String> = listOf(
         "sh",
         "-c",

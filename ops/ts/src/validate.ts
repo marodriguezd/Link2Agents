@@ -101,6 +101,9 @@ export const ARG_RULES: Readonly<Record<string, Readonly<Record<string, ArgRule>
   tombstone: {
     package: FLEET_PACKAGE_ARG,
   },
+  meminfo: {
+    package: FLEET_PACKAGE_ARG,
+  },
   tap_input: {
     x: COORDINATE_ARG,
     y: COORDINATE_ARG,

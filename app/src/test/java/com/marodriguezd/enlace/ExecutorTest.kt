@@ -519,6 +519,33 @@ class ExecutorTest {
     }
 
     @Test
+    fun `meminfo runs dumpsys with the package as an argument`() {
+        val info = "Applications Memory Usage (in Kilobytes):\n" +
+            "  TOTAL PSS:    12345\n"
+        val runner = FakeRunner(ShellResult(0, info, ""))
+        val result = executor(runner).execute(
+            order(Executor.OP_MEMINFO, "package" to "com.marodriguezd.auratranscribe"),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+        assertTrue(result.output.contains("TOTAL PSS"))
+        assertEquals(
+            listOf("dumpsys", "meminfo", "com.marodriguezd.auratranscribe"),
+            runner.commands.single(),
+        )
+    }
+
+    @Test
+    fun `meminfo refuses packages outside the fleet`() {
+        val result = executor(FakeRunner(ShellResult(0, "", ""))).execute(
+            order(Executor.OP_MEMINFO, "package" to "com.whatsapp"),
+            "AgentVM",
+        )
+        assertFalse(result.ok)
+        assertTrue(result.detail.contains("solo paquetes de la flota"))
+    }
+
+    @Test
     fun `tombstone distinguishes no tombstone from no access`() {
         val none = executor(FakeRunner(ShellResult(0, "SIN_TOMBSTONE", ""))).execute(
             order(Executor.OP_TOMBSTONE, "package" to "com.marodriguezd.aura"),
