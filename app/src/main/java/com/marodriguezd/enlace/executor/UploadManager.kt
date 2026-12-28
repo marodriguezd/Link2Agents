@@ -35,6 +35,7 @@ class UploadManager(
         val expectedSha256: String,
         val partialFile: File,
         val stream: OutputStream,
+        val digest: MessageDigest = MessageDigest.getInstance("SHA-256"),
         var nextSeq: Int = 0,
         var received: Long = 0,
     )
@@ -131,6 +132,7 @@ class UploadManager(
             return ChunkResult.Rejected("la subida supera el tamaño declarado")
         }
         session.stream.write(bytes)
+        session.digest.update(bytes)
         session.received += bytes.size
         session.nextSeq += 1
         return ChunkResult.Ok
@@ -166,6 +168,7 @@ class UploadManager(
             return BinaryResult.Rejected("la subida supera el tamaño declarado")
         }
         session.stream.write(bytes, offset, length)
+        session.digest.update(bytes, offset, length)
         session.received += length
         session.nextSeq += 1
         return BinaryResult.Written(session.nextSeq)
@@ -186,15 +189,24 @@ class UploadManager(
                 "tamaño recibido ${session.received} ≠ declarado ${session.expectedSize}",
             )
         }
-        val actualSha = sha256Of(session.partialFile)
+        // The digest was fed chunk by chunk as the bytes were
+        // written (both paths), so verification costs no re-read —
+        // at 2 GiB a second full pass over flash is real time.
+        val actualSha = session.digest.digest().joinToString("") { "%02x".format(it) }
         if (actualSha != session.expectedSha256) {
             session.partialFile.delete()
             return FinishResult.Rejected("sha256 no coincide (recibido $actualSha)")
         }
         inboxDir.mkdirs()
         val target = File(inboxDir, session.fileName)
-        session.partialFile.copyTo(target, overwrite = true)
-        session.partialFile.delete()
+        // Same filesystem (both dirs live under the app's files):
+        // a rename lands the file whole; a copy would move every
+        // byte a second time. Fall back to copying if the rename
+        // refuses (it should not, here).
+        if (!session.partialFile.renameTo(target)) {
+            session.partialFile.copyTo(target, overwrite = true)
+            session.partialFile.delete()
+        }
         return FinishResult.Done(target.absolutePath)
     }
 
@@ -223,21 +235,8 @@ class UploadManager(
     @Synchronized
     fun activeUploads(): Set<String> = sessions.keys.toSet()
 
-    private fun sha256Of(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val read = input.read(buffer)
-                if (read == -1) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
     companion object {
-        const val MAX_UPLOAD_BYTES = 200L * 1024 * 1024
+        const val MAX_UPLOAD_BYTES = 2L * 1024 * 1024 * 1024
         const val MAX_CHUNK_BYTES = 32 * 1024
 
         /** Largest raw chunk the binary path (F3) accepts: 1 MiB. */

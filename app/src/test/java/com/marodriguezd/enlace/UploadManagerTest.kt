@@ -131,6 +131,12 @@ class UploadManagerTest {
             uploads.begin("u5", "ok.apk", UploadManager.MAX_UPLOAD_BYTES + 1, "a".repeat(64))
                 is UploadManager.BeginResult.Rejected,
         )
+        // El tope es 2 GiB (modelos, no solo APKs): el máximo exacto entra.
+        assertEquals(2L * 1024 * 1024 * 1024, UploadManager.MAX_UPLOAD_BYTES)
+        assertTrue(
+            uploads.begin("u6", "ok.apk", UploadManager.MAX_UPLOAD_BYTES, "a".repeat(64))
+                is UploadManager.BeginResult.Ok,
+        )
         assertTrue(
             uploads.begin("u5", "ok.apk", 10, "no-es-un-hash")
                 is UploadManager.BeginResult.Rejected,
@@ -210,5 +216,31 @@ class UploadManagerTest {
                 is UploadManager.BinaryResult.Rejected,
         )
         assertEquals(null, uploads.nextSeq("no-existe"))
+    }
+
+    @Test
+    fun `a retransmitted binary chunk does not corrupt the streamed hash`() {
+        // El SHA-256 se alimenta al escribir (streaming): un chunk
+        // duplicado se re-confirma SIN reescribir, así que tampoco
+        // debe realimentar el digest — si lo hiciera, finish()
+        // rechazaría una subida íntegra.
+        val uploads = manager()
+        val first = ByteArray(1_000) { (it % 253).toByte() }
+        val second = ByteArray(500) { (it % 241).toByte() }
+        val content = first + second
+        uploads.begin("ud", "modelo.apk", content.size.toLong(), sha256(content))
+        assertTrue(
+            uploads.writeBinaryChunk("ud", 0, first) is UploadManager.BinaryResult.Written,
+        )
+        assertTrue(
+            uploads.writeBinaryChunk("ud", 0, first) is UploadManager.BinaryResult.Duplicate,
+        )
+        assertTrue(
+            uploads.writeBinaryChunk("ud", 1, second) is UploadManager.BinaryResult.Written,
+        )
+        val done = uploads.finish("ud")
+        assertTrue(done is UploadManager.FinishResult.Done)
+        val path = (done as UploadManager.FinishResult.Done).path
+        assertTrue(File(path).readBytes().contentEquals(content))
     }
 }
