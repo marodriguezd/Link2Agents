@@ -88,10 +88,15 @@ con su binder es F2.
 `accessibility` es el estado del servicio de accesibilidad tal como
 lo ve la app: `connected`, `enabled_not_connected` (activado en
 Ajustes pero no vinculado — tras un cierre el sistema no lo
-revincula solo; el remedio es desactivarlo y volver a activarlo) o
-`not_enabled`. El registro de presencia del lado agente lo refleja
-en `presence.json`: es la señal que permite ver ese estado sin
-mirar la pantalla del teléfono.
+revincula solo) o `not_enabled`. El registro de presencia del lado
+agente lo refleja en `presence.json`: es la señal que permite ver
+ese estado sin mirar la pantalla del teléfono. Si el estado
+`enabled_not_connected` persiste (~90 s), la propia app hace el
+gesto de desactivar/activar por el propietario: con su identidad
+Shizuku reescribe `enabled_accessibility_services` sin y con su
+componente — solo el suyo, la lista ajena se conserva —, con
+intentos acotados y asiento `accessibility_rebind` en el historial
+visible; el gesto manual en Ajustes queda como repliegue.
 
 El agente puede pedir la presencia en cualquier momento con
 `{"type":"presence_request"}` y la app responde con un frame de

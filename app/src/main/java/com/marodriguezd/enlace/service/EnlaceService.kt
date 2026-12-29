@@ -273,12 +273,33 @@ class EnlaceService : Service() {
         )
         listener = activeListener
 
+        // Accessibility self-healing (28 Dec 2026): if the system
+        // keeps our accessibility service enabled-but-unbound after
+        // a process death, the rebinder performs the owner's manual
+        // off/on toggle itself, on the presence tick.
+        val accessibilityRebinder =
+            com.marodriguezd.enlace.accessibility.AccessibilityRebinder(
+                state = {
+                    com.marodriguezd.enlace.accessibility.AccessibilityStatus.current(this)
+                },
+                currentList = {
+                    android.provider.Settings.Secure.getString(
+                        contentResolver,
+                        android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    )
+                },
+                runner = shellRunner,
+                history = history,
+                canRun = { ShizukuGate.isReady() },
+            )
+
         val ticker = Executors.newSingleThreadScheduledExecutor()
         tickExecutor = ticker
         ticker.scheduleWithFixedDelay(
             {
                 // F5: uncollected downloads expire with the tick.
                 runCatching { executor.downloads.sweep() }
+                runCatching { accessibilityRebinder.tick() }
                 // Idle bridges (no traffic either way) are swept too.
                 runCatching { bridgeManager.sweepIdle(System.currentTimeMillis()) }
                 runCatching { tick(activeListener, probe) }

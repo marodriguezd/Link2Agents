@@ -44,6 +44,37 @@ object Commands {
     fun forceStop(packageName: String): List<String> =
         listOf("am", "force-stop", packageName)
 
+    /**
+     * The accessibility self-rebind (AccessibilityRebinder): the
+     * owner's manual off/on toggle, performed as two writes of
+     * `enabled_accessibility_services` — first the list without
+     * our component, then with it. Both values are computed by
+     * the caller from the live list (only our own component is
+     * ever removed or added) and travel as $1/$2, never
+     * interpolated into the script. The tail self-verifies: if
+     * our component ($3) is not in the stored list afterwards
+     * (an asymmetric partial write), it re-puts the with-own
+     * list once, in the same invocation — otherwise a failed
+     * second write could leave our service out of the list for
+     * good (fresh critic, PR #36, M-1).
+     */
+    fun accessibilityRebind(
+        withoutOwn: String,
+        withOwn: String,
+        ownComponent: String,
+    ): List<String> = listOf(
+        "sh",
+        "-c",
+        "settings put secure enabled_accessibility_services \"\$1\"; " +
+            "settings put secure enabled_accessibility_services \"\$2\"; " +
+            "settings get secure enabled_accessibility_services | grep -qF \"\$3\" || " +
+            "settings put secure enabled_accessibility_services \"\$2\"",
+        "sh",
+        withoutOwn,
+        withOwn,
+        ownComponent,
+    )
+
     fun uninstall(packageName: String): List<String> =
         listOf("pm", "uninstall", packageName)
 
