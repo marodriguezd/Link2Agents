@@ -1,0 +1,92 @@
+package com.marodriguezd.enlace.executor
+
+import org.json.JSONArray
+
+/**
+ * The pure half of `fetch_batch` (29 Dec 2026): parsing and rails
+ * for the many-files-at-once harvest, the "many files" face of
+ * the large-payload loop. The measured wound: harvesting 80 SRT
+ * files from a bench run went file by file over the channel and
+ * took an hour of drip; the owner ended up authorizing Wi-Fi ADB
+ * to pull them in one go. Enlace's north star is to be the
+ * owner's hands and eyes always — ADB-grade flexibility, through
+ * Enlace's own frame.
+ *
+ * Rails (the op's, declared in the catalog):
+ * - `paths` is a JSON array of absolute paths, 1..[MAX_FILES].
+ * - Each path must be canonical (no `..`, no empty segments
+ *   beyond the root) and live under shared storage
+ *   (/storage/emulated/0/, with /sdcard/ normalized to it) or the
+ *   channel's own staging area (/data/local/tmp/enlace/).
+ *   App-private storage (/data/data) is out of this op: it is
+ *   run-as territory (the delivery side's files_dir case).
+ * - Per-file and total size caps are enforced after the stat
+ *   preflight, in the Executor.
+ */
+object FetchFiles {
+
+    const val MAX_FILES = 200
+    const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
+    const val MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024
+
+    const val SHARED_ROOT = "/storage/emulated/0"
+    const val STAGING_ROOT = "/data/local/tmp/enlace"
+
+    sealed interface Parsed {
+        data class Ok(val paths: List<String>) : Parsed
+        data class Error(val detail: String) : Parsed
+    }
+
+    /** Parses the `paths` arg: a JSON array of path strings. */
+    fun parsePaths(raw: String): Parsed {
+        val array = runCatching { JSONArray(raw) }.getOrNull()
+            ?: return Parsed.Error("paths debe ser un array JSON de rutas")
+        if (array.length() == 0) return Parsed.Error("paths vacío: nada que traer")
+        if (array.length() > MAX_FILES) {
+            return Parsed.Error("paths: ${array.length()} ficheros superan el tope de $MAX_FILES")
+        }
+        val paths = ArrayList<String>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.opt(i)
+            if (item !is String) return Parsed.Error("paths[$i] no es una ruta (string)")
+            paths += item
+        }
+        return Parsed.Ok(paths)
+    }
+
+    /**
+     * Normalizes and validates one path; returns the canonical
+     * path or null when it breaks the rails. /sdcard is rewritten
+     * to the real shared-storage root.
+     */
+    fun validatePath(raw: String): String? {
+        var path = raw.trim()
+        if (path == "/sdcard") path = SHARED_ROOT
+        if (path.startsWith("/sdcard/")) path = SHARED_ROOT + path.removePrefix("/sdcard")
+        if (!path.startsWith("/")) return null
+        if (path.contains('\u0000')) return null
+        val segments = path.split('/')
+        if (segments.any { it == ".." }) return null
+        val underShared = path == SHARED_ROOT || path.startsWith("$SHARED_ROOT/")
+        val underStaging = path == STAGING_ROOT || path.startsWith("$STAGING_ROOT/")
+        if (!underShared && !underStaging) return null
+        // The roots themselves are directories, never a file.
+        if (path == SHARED_ROOT || path == STAGING_ROOT) return null
+        return path
+    }
+
+    /** The file's display name: its last path segment. */
+    fun nameOf(path: String): String = path.substringAfterLast('/')
+
+    /**
+     * Parses `stat -c "%s %F"` output ("1234 regular file").
+     * Returns (sizeBytes, isRegularFile), or null when the output
+     * is not a successful stat (missing file, error text).
+     */
+    fun parseStat(stdout: String): Pair<Long, Boolean>? {
+        val line = stdout.trim().lineSequence().firstOrNull() ?: return null
+        val size = line.substringBefore(' ').toLongOrNull() ?: return null
+        if (size < 0) return null
+        return size to line.contains("regular file")
+    }
+}

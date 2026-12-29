@@ -104,6 +104,9 @@ export const ARG_RULES: Readonly<Record<string, Readonly<Record<string, ArgRule>
   meminfo: {
     package: FLEET_PACKAGE_ARG,
   },
+  fetch_batch: {
+    paths: { type: "string", required: true },
+  },
   tap_input: {
     x: COORDINATE_ARG,
     y: COORDINATE_ARG,

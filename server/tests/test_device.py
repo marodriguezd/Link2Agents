@@ -29,7 +29,7 @@ KNOWN_OPS = {
     "ping", "launch_app", "grant_permission", "revoke_permission",
     "uninstall", "force_stop", "install_from_path", "shell", "screen_tree", "tap",
     "swipe", "type_text", "press_key", "screenshot",
-    "logcat", "tombstone", "meminfo", "tap_input", "swipe_input", "input_sequence",
+    "logcat", "tombstone", "meminfo", "fetch_batch", "tap_input", "swipe_input", "input_sequence",
 }
 
 # The fake's mirror of the bridge catalog (ops/catalog.json
@@ -213,6 +213,39 @@ class FakeApp:
                                 "detail": "sha256 no coincide",
                             }
                         ))
+                elif kind == "fetch_ack":
+                    pass  # el fake no aplica ventana: transmite y punto
+                elif kind == "fetch_start":
+                    batch_id = frame["batchId"]
+                    entries = self.fetch_batches.get(batch_id, [])
+                    ok_count = 0
+                    fail_count = 0
+                    for index, entry in enumerate(entries):
+                        await ws.send(json.dumps({
+                            "type": "fetch_file", "batchId": batch_id,
+                            "index": index, "name": entry["name"],
+                            "size": entry["size"], "ok": entry["ok"],
+                            "detail": entry["detail"],
+                        }))
+                        if not entry["ok"]:
+                            fail_count += 1
+                            continue
+                        data = self.FETCH_DISK[entry["path"]]
+                        chunk = 64 * 1024
+                        for off in range(0, len(data), chunk):
+                            await ws.send(data[off:off + chunk])
+                        await ws.send(json.dumps({
+                            "type": "fetch_file_end", "batchId": batch_id,
+                            "index": index, "ok": True,
+                            "sha256": hashlib.sha256(data).hexdigest(),
+                            "detail": "",
+                        }))
+                        ok_count += 1
+                    await ws.send(json.dumps({
+                        "type": "fetch_finish", "batchId": batch_id,
+                        "ok": fail_count == 0,
+                        "okCount": ok_count, "failCount": fail_count,
+                    }))
                 elif kind == "download_start":
                     download_id = frame["downloadId"]
                     chunk = 24 * 1024
@@ -257,6 +290,10 @@ class FakeApp:
             ))
             await asyncio.sleep(30)
 
+    # fetch_batch: el disco fingido y los batches preparados.
+    FETCH_DISK: dict = {}
+    fetch_batches: dict = {}
+
     def _execute(self, op, args, frame_id) -> dict:
         """The fake's per-op semantics (no protocol wrapping)."""
         if op == "ping":
@@ -269,6 +306,29 @@ class FakeApp:
                 self.installed.append(args["path"])
                 return {"ok": True, "detail": "instalado"}
             return {"ok": False, "detail": "no está en la bandeja"}
+        if op == "fetch_batch":
+            paths = json.loads(args["paths"])
+            entries = []
+            for path in paths:
+                data = self.FETCH_DISK.get(path)
+                if data is None:
+                    entries.append({
+                        "path": path, "name": path.rsplit("/", 1)[-1],
+                        "size": 0, "ok": False,
+                        "detail": "no se pudo leer (stat falló)",
+                    })
+                else:
+                    entries.append({
+                        "path": path, "name": path.rsplit("/", 1)[-1],
+                        "size": len(data), "ok": True, "detail": "",
+                    })
+            batch_id = f"fetch-{frame_id}"
+            self.fetch_batches[batch_id] = entries
+            return {
+                "ok": True,
+                "detail": "fetch_batch (fake)",
+                "output": json.dumps({"batchId": batch_id, "files": entries}),
+            }
         if op == "screenshot":
             return {
                 "ok": True,
@@ -770,3 +830,37 @@ def test_upload_without_binary_announce_uses_legacy(tmp_path: Path):
     run_with_app(app, scenario)
     assert app.uploaded["/cache/uploads/viejo.apk"] == payload
     assert app.binary_frames == []
+
+
+def test_fetch_files_harvests_a_batch_with_per_file_verdicts(tmp_path: Path):
+    app = FakeApp()
+    srt = "1\n00:00:01,000 --> 00:00:02,000\nHola\n".encode()
+    big = bytes(range(256)) * 900  # 230_400 bytes: varios chunks
+    FakeApp.FETCH_DISK = {
+        "/storage/emulated/0/Android/data/com.marodriguezd.auratranscribe/files/bench/clip1.srt": srt,
+        "/storage/emulated/0/Download/clip1.srt": big,
+    }
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            results = await device.fetch_files(
+                [
+                    "/storage/emulated/0/Android/data/com.marodriguezd.auratranscribe/files/bench/clip1.srt",
+                    "/storage/emulated/0/Download/no-esta.srt",
+                    "/storage/emulated/0/Download/clip1.srt",
+                ],
+                tmp_path,
+            )
+        assert [r["ok"] for r in results] == [True, False, True]
+        assert "stat" in results[1]["detail"]
+        first = Path(results[0]["local"])
+        third = Path(results[2]["local"])
+        assert first.read_bytes() == srt
+        assert third.read_bytes() == big
+        # Colisión de nombre dentro del batch: sufijo determinista.
+        assert first.name == "clip1.srt"
+        assert third.name == "clip1.srt__2"
+        # Sin temporales huérfanos.
+        assert not list(tmp_path.glob("*.part"))
+
+    run_with_app(app, scenario)

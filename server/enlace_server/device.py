@@ -115,6 +115,7 @@ class DeviceSession:
         self._results: dict[str, asyncio.Future] = {}
         self._upload_acks: dict[str, asyncio.Queue] = {}
         self._downloads: dict[str, dict] = {}
+        self._fetch: dict | None = None
         # Piel TS (P3): conjuntos, su estado y la sincronización.
         self._batch_acks: dict[str, asyncio.Future] = {}
         self._batch_status: dict[str, asyncio.Future] = {}
@@ -163,8 +164,31 @@ class DeviceSession:
             for state in self._downloads.values():
                 state["error"] = "la conexión con la app se cerró"
                 state["done"].set()
+            if self._fetch is not None:
+                self._fetch["error"] = "la conexión con la app se cerró"
+                self._fetch["done"].set()
 
     async def _on_frame(self, raw: str | bytes) -> None:
+        if isinstance(raw, bytes):
+            # Chunks de un fetch_batch en curso: al fichero actual.
+            state = self._fetch
+            if state is not None and state.get("current") is not None:
+                current = state["current"]
+                current["fh"].write(raw)
+                current["hasher"].update(raw)
+                current["received"] += len(raw)
+                current["chunks"] += 1
+                await self._ws.send(
+                    json.dumps(
+                        {
+                            "type": "fetch_ack",
+                            "batchId": state["batchId"],
+                            "index": current["index"],
+                            "upto": current["chunks"],
+                        }
+                    )
+                )
+            return
         try:
             frame = json.loads(raw)
         except (ValueError, TypeError):
@@ -227,6 +251,19 @@ class DeviceSession:
             if state is not None:
                 if not frame.get("ok", False):
                     state["error"] = str(frame.get("detail") or "descarga rechazada")
+                state["done"].set()
+        elif kind == "fetch_file":
+            state = self._fetch
+            if state is not None and str(frame.get("batchId")) == state["batchId"]:
+                state["on_file"](frame)
+        elif kind == "fetch_file_end":
+            state = self._fetch
+            if state is not None and str(frame.get("batchId")) == state["batchId"]:
+                state["on_file_end"](frame)
+        elif kind == "fetch_finish":
+            state = self._fetch
+            if state is not None and str(frame.get("batchId")) == state["batchId"]:
+                state["finish"] = frame
                 state["done"].set()
 
     # -- órdenes ---------------------------------------------------------
@@ -565,6 +602,147 @@ class DeviceSession:
             return b"".join(state["chunks"][seq] for seq in sorted(state["chunks"]))
         finally:
             self._downloads.pop(download_id, None)
+
+    async def fetch_files(
+        self, paths: list[str], dest_dir: Path, timeout: float = 1800.0
+    ) -> list[dict]:
+        """La cosecha batch (op `fetch_batch`, 29 dic 2026).
+
+        Una sola orden trae la lista entera: la app hace preflight
+        (stat y veredicto por fichero) y transmite cada fichero en
+        binario con ventana y acuses; aquí se escribe a un temporal
+        y solo aterriza en `dest_dir` si tamaño y SHA-256 verifican
+        contra lo declarado al cerrar el fichero. Un fichero que
+        falla no aborta el batch: su entrada en la lista devuelta
+        lleva ok=False y el motivo. Los nombres son el nombre base
+        en el teléfono; si dos ficheros del batch comparten nombre,
+        los siguientes llevan sufijo `__2`, `__3`... Un fichero ya
+        presente en `dest_dir` con ese nombre se sobrescribe.
+        """
+        result = await self.order_checked(
+            "fetch_batch", {"paths": json.dumps(list(paths))}
+        )
+        meta = json.loads(result.get("output") or "{}")
+        batch_id = str(meta.get("batchId") or "")
+        files_meta = list(meta.get("files") or [])
+        dest = Path(dest_dir)
+        dest.mkdir(parents=True, exist_ok=True)
+
+        state: dict = {
+            "batchId": batch_id,
+            "current": None,
+            "results": {},
+            "used_names": set(),
+            "done": asyncio.Event(),
+            "finish": None,
+            "error": None,
+        }
+
+        def final_name(name: str) -> str:
+            candidate = name
+            n = 2
+            while candidate in state["used_names"]:
+                candidate = f"{name}__{n}"
+                n += 1
+            state["used_names"].add(candidate)
+            return candidate
+
+        def on_file(frame: dict) -> None:
+            index = int(frame.get("index", -1))
+            if not frame.get("ok", False):
+                state["results"][index] = {
+                    "ok": False,
+                    "detail": str(frame.get("detail") or "rechazado en preflight"),
+                    "local": None,
+                }
+                return
+            name = str(frame.get("name") or f"fichero-{index}")
+            tmp = dest / f".fetch-{batch_id}-{index}.part"
+            state["current"] = {
+                "index": index,
+                "name": name,
+                "size": int(frame.get("size", 0)),
+                "fh": open(tmp, "wb"),
+                "tmp": tmp,
+                "hasher": hashlib.sha256(),
+                "received": 0,
+                "chunks": 0,
+            }
+
+        def on_file_end(frame: dict) -> None:
+            current = state.get("current")
+            if current is None:
+                return
+            state["current"] = None
+            current["fh"].close()
+            index = current["index"]
+            digest = current["hasher"].hexdigest()
+            if not frame.get("ok", False):
+                current["tmp"].unlink(missing_ok=True)
+                state["results"][index] = {
+                    "ok": False,
+                    "detail": str(frame.get("detail") or "falló en el teléfono"),
+                    "local": None,
+                }
+            elif current["received"] != current["size"]:
+                current["tmp"].unlink(missing_ok=True)
+                state["results"][index] = {
+                    "ok": False,
+                    "detail": (
+                        f"tamaño no verifica: {current['received']} de "
+                        f"{current['size']} bytes"
+                    ),
+                    "local": None,
+                }
+            elif digest != str(frame.get("sha256") or ""):
+                current["tmp"].unlink(missing_ok=True)
+                state["results"][index] = {
+                    "ok": False,
+                    "detail": "sha256 no verifica contra lo enviado",
+                    "local": None,
+                }
+            else:
+                target = dest / final_name(current["name"])
+                current["tmp"].rename(target)
+                state["results"][index] = {
+                    "ok": True,
+                    "detail": "",
+                    "local": str(target),
+                }
+
+        state["on_file"] = on_file
+        state["on_file_end"] = on_file_end
+        self._fetch = state
+        try:
+            await self._ws.send(
+                json.dumps({"type": "fetch_start", "batchId": batch_id})
+            )
+            await asyncio.wait_for(state["done"].wait(), timeout)
+        finally:
+            current = state.get("current")
+            if current is not None:
+                current["fh"].close()
+                current["tmp"].unlink(missing_ok=True)
+                state["current"] = None
+            self._fetch = None
+        if state.get("error"):
+            raise DeviceError(f"fetch_batch {batch_id}: {state['error']}")
+        out: list[dict] = []
+        for index, entry in enumerate(files_meta):
+            verdict = state["results"].get(
+                index, {"ok": False, "detail": "sin veredicto", "local": None}
+            )
+            out.append(
+                {
+                    "path": entry.get("path"),
+                    "name": entry.get("name"),
+                    "size": entry.get("size"),
+                    "ok": bool(verdict["ok"]),
+                    "detail": verdict["detail"],
+                    "local": verdict["local"],
+                }
+            )
+        return out
 
     async def screenshot(self) -> bytes:
         result = await self.order_checked("screenshot")

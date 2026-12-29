@@ -87,6 +87,7 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   logcat: { package: "com.marodriguezd.aura" },
   tombstone: { package: "com.marodriguezd.aura" },
   meminfo: { package: "com.marodriguezd.aura" },
+  fetch_batch: { paths: "[\"/storage/emulated/0/a.srt\"]" },
   tap_input: { x: 100, y: 200 },
   swipe_input: { x1: 0, y1: 100, x2: 500, y2: 100 },
   input_sequence: { steps: "[{\"do\":\"wait\",\"ms\":0}]" },

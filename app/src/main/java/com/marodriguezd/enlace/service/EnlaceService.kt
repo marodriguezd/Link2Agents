@@ -46,6 +46,9 @@ class EnlaceService : Service() {
 
     private var listener: EnlaceListener? = null
     private var tickExecutor: ScheduledExecutorService? = null
+
+    /** fetch_batch: per-batch client ack state (flow control). */
+    private val fetchAcks = java.util.concurrent.ConcurrentHashMap<String, FetchAckTracker>()
     private var orderExecutor: ScheduledExecutorService? = null
     private var uploadChunkExecutor: java.util.concurrent.ExecutorService? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -219,6 +222,21 @@ class EnlaceService : Service() {
             onBridge = { session, frame ->
                 handleBridgeFrame(session, frame, bridgeManager, history)
             },
+            onFetch = { session, frame ->
+                when (frame.optString("type")) {
+                    "fetch_start" -> orders.execute {
+                        runCatching {
+                            streamFetch(session, frame.optString("batchId"), executor.fetches, shellRunner)
+                        }.onFailure { EnlaceState.appendLog("fetch_batch falló: ${it.message}") }
+                    }
+                    "fetch_ack" -> {
+                        fetchAcks[frame.optString("batchId")]?.onAck(
+                            frame.optInt("index", -1),
+                            frame.optInt("upto", 0),
+                        )
+                    }
+                }
+            },
             onSessionClosed = { session ->
                 // Bridges die with their session, like half uploads.
                 bridgeManager.closeSession(session)
@@ -299,6 +317,7 @@ class EnlaceService : Service() {
             {
                 // F5: uncollected downloads expire with the tick.
                 runCatching { executor.downloads.sweep() }
+                runCatching { executor.fetches.sweep() }
                 runCatching { accessibilityRebinder.tick() }
                 // Idle bridges (no traffic either way) are swept too.
                 runCatching { bridgeManager.sweepIdle(System.currentTimeMillis()) }
@@ -712,6 +731,159 @@ class EnlaceService : Service() {
      * gap is answered with the watermark, only a fatal outcome
      * aborts the upload.
      */
+    /**
+     * fetch_batch streaming (29 Dec 2026): for each prepared file,
+     * a fetch_file frame, its binary chunks read with shell
+     * identity (windowed by the client's fetch_ack, the upload
+     * discipline in reverse), and a fetch_file_end with the
+     * SHA-256 of exactly what was sent. A failed file is marked
+     * and the batch goes on; the batch ends with fetch_finish.
+     */
+    private fun streamFetch(
+        session: EnlaceListener.Session,
+        batchId: String,
+        fetches: com.marodriguezd.enlace.executor.FetchStore,
+        shellRunner: ShizukuShellRunner,
+    ) {
+        val batch = fetches.get(batchId)
+        if (batch == null) {
+            session.send(
+                org.json.JSONObject()
+                    .put("type", "fetch_finish")
+                    .put("batchId", batchId)
+                    .put("ok", false)
+                    .put("detail", "batch desconocido o ya recogido")
+                    .toString(),
+            )
+            return
+        }
+        val tracker = FetchAckTracker()
+        fetchAcks[batchId] = tracker
+        var okCount = 0
+        var failCount = 0
+        try {
+            batch.files.forEachIndexed { index, entry ->
+                session.send(
+                    org.json.JSONObject()
+                        .put("type", "fetch_file")
+                        .put("batchId", batchId)
+                        .put("index", index)
+                        .put("name", entry.name)
+                        .put("size", entry.size)
+                        .put("ok", entry.ok)
+                        .put("detail", entry.detail)
+                        .toString(),
+                )
+                if (!entry.ok) {
+                    failCount++
+                    return@forEachIndexed
+                }
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                var offset = 0L
+                var sentChunks = 0
+                var failure: String? = null
+                while (offset < entry.size) {
+                    if (sentChunks >= FETCH_WINDOW_CHUNKS &&
+                        !tracker.awaitUpto(
+                            index,
+                            sentChunks - FETCH_WINDOW_CHUNKS + 1,
+                            FETCH_ACK_TIMEOUT_MS,
+                        )
+                    ) {
+                        failure = "sin acuse del cliente (timeout)"
+                        break
+                    }
+                    val want = minOf(FETCH_CHUNK_BYTES.toLong(), entry.size - offset).toInt()
+                    val data = shellRunner.readChunk(entry.path, offset, want)
+                    when {
+                        data == null -> {
+                            failure = "la ruta shell no responde"
+                            break
+                        }
+                        data.isEmpty() -> {
+                            failure = "lectura vacía antes del tamaño declarado"
+                            break
+                        }
+                        else -> {
+                            session.sendBinary(data)
+                            digest.update(data)
+                            offset += data.size
+                            sentChunks++
+                        }
+                    }
+                }
+                if (failure == null && entry.size == 0L) {
+                    // A zero-byte file has no chunks; its hash is the empty hash.
+                }
+                val ok = failure == null && offset == entry.size
+                if (ok) okCount++ else failCount++
+                session.send(
+                    org.json.JSONObject()
+                        .put("type", "fetch_file_end")
+                        .put("batchId", batchId)
+                        .put("index", index)
+                        .put("ok", ok)
+                        .put(
+                            "sha256",
+                            if (ok) digest.digest().joinToString("") { "%02x".format(it) } else "",
+                        )
+                        .put("detail", failure ?: "")
+                        .toString(),
+                )
+            }
+        } finally {
+            fetchAcks.remove(batchId)
+            fetches.remove(batchId)
+            runCatching {
+                session.send(
+                    org.json.JSONObject()
+                        .put("type", "fetch_finish")
+                        .put("batchId", batchId)
+                        .put("ok", failCount == 0)
+                        .put("okCount", okCount)
+                        .put("failCount", failCount)
+                        .toString(),
+                )
+            }
+            EnlaceState.appendLog(
+                "fetch_batch $batchId enviado a ${session.counterpart}: $okCount bien, $failCount mal",
+            )
+        }
+    }
+
+    /** Cumulative per-file ack state for one running fetch batch. */
+    private class FetchAckTracker {
+        private val lock = Object()
+        private var index = -1
+        private var upto = 0
+
+        fun onAck(index: Int, upto: Int) {
+            synchronized(lock) {
+                if (index > this.index) {
+                    this.index = index
+                    this.upto = upto
+                } else if (index == this.index && upto > this.upto) {
+                    this.upto = upto
+                }
+                lock.notifyAll()
+            }
+        }
+
+        /** True when the client has acked at least [minUpto] chunks of [index]. */
+        fun awaitUpto(index: Int, minUpto: Int, timeoutMs: Long): Boolean {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            synchronized(lock) {
+                while (true) {
+                    if (this.index > index) return true
+                    if (this.index == index && this.upto >= minUpto) return true
+                    val remaining = deadline - System.currentTimeMillis()
+                    if (remaining <= 0) return false
+                    lock.wait(remaining)
+                }
+            }
+        }
+    }
+
     private fun handleUploadBinary(
         session: EnlaceListener.Session,
         payload: ByteArray,
@@ -852,6 +1024,11 @@ class EnlaceService : Service() {
         private const val CHANNEL_ID = "enlace_canal"
         private const val NOTIFICATION_ID = 1001
         private const val PRESENCE_SECONDS = 30L
+
+        /** fetch_batch streaming: chunk, window and ack timeout. */
+        private const val FETCH_CHUNK_BYTES = 256 * 1024
+        private const val FETCH_WINDOW_CHUNKS = 8
+        private const val FETCH_ACK_TIMEOUT_MS = 30_000L
         private const val AUTH_TIMEOUT_MS = 30_000L
         private const val WAKE_LOCK_TAG = "Enlace::PasadaWakeLock"
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L

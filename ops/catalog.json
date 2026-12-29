@@ -13,7 +13,8 @@
   "bridge_open": "Puente de flujo: {type, bridge, use, args} — abre un puente del mecanismo general con un uso del catálogo de puentes. Respuesta: bridge_ack.",
   "bridge_ack": "{type, bridge, ok, port?, detail?, upto?}. Sin upto: resultado de la apertura. Con upto: acuse acumulativo de ventana (bridge_data escrito hasta ese seq).",
   "bridge_data": "{type, bridge, seq, data(base64)} — un trozo del flujo, en ambos sentidos. Ventana: nadie corre más de 8 trozos sin acuse.",
-  "bridge_close": "{type, bridge, reason?} — cierra el puente; lo puede enviar cualquiera de los dos extremos."
+  "bridge_close": "{type, bridge, reason?} — cierra el puente; lo puede enviar cualquiera de los dos extremos.",
+  "fetch": "fetch_start/fetch_file/binario/fetch_file_end/fetch_ack/fetch_finish: recogida de un batch de fetch_batch (ficheros del almacenamiento compartido, leídos con identidad shell)."
  },
  "ops": [
   {
@@ -290,6 +291,18 @@
    "name": "meminfo",
    "note": "La memoria de un paquete de la flota (solo lectura): dumpsys meminfo del paquete, recortado a 50000 caracteres — el TOTAL PSS y el desglose con el que se mide la residencia en memoria (la deuda M5-4 de Aura: el PSS no tenía ninguna op). El paquete viaja como elemento argv validado, nunca interpolado en un comando.",
    "result": "text"
+  },
+  {
+   "name": "fetch_batch",
+   "gate": "shizuku",
+   "args": {
+    "paths": {
+     "type": "string",
+     "required": true
+    }
+   },
+   "result": "text",
+   "note": "Cosecha de muchos ficheros en una sola operación (29 dic 2026): paths es un array JSON de rutas absolutas (1..200) bajo el almacenamiento compartido (/storage/emulated/0/, /sdcard/ se normaliza) o la zona de paso del canal (/data/local/tmp/enlace/); sin '..'. La op hace preflight (stat por fichero, veredicto por fichero en el resultado, topes 2 GiB por fichero y en total) y registra el batch; el cliente lo recoge con fetch_start y la app lo transmite: por fichero, trama fetch_file, chunks binarios de 256 KiB con ventana de 8 y acuses fetch_ack, y fetch_file_end con el SHA-256 de lo enviado; un fichero fallido se marca y el batch sigue. Cierra con fetch_finish. Lo privado de apps (/data/data) queda fuera: es territorio run-as de la entrega."
   },
   {
    "args": {

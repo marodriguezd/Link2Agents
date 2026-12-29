@@ -25,6 +25,7 @@ class Executor(
      */
     private val apkStager: (String) -> String? = { null },
     val downloads: DownloadStore = DownloadStore(),
+    val fetches: FetchStore = FetchStore(),
     /**
      * The accessibility service's three-state status, for a rejection
      * detail that says precisely what is wrong (23 Dec 2026: after a
@@ -136,6 +137,7 @@ class Executor(
             OP_LOGCAT -> checkLogcat(order)
             OP_TOMBSTONE -> checkTombstone(order)
             OP_MEMINFO -> checkMeminfo(order)
+            OP_FETCH_BATCH -> checkFetchBatch(order)
             OP_TAP_INPUT -> checkInputTap(order)
             OP_SWIPE_INPUT -> checkInputSwipe(order)
             OP_INPUT_SEQUENCE -> checkInputSequence(order)
@@ -226,6 +228,87 @@ class Executor(
         } else {
             null
         }
+    }
+
+    private fun checkFetchBatch(order: Order): String? {
+        return when (val parsed = FetchFiles.parsePaths(order.args["paths"].orEmpty())) {
+            is FetchFiles.Parsed.Error -> "fetch_batch: ${parsed.detail}"
+            is FetchFiles.Parsed.Ok -> {
+                val bad = parsed.paths.firstOrNull { FetchFiles.validatePath(it) == null }
+                if (bad != null) {
+                    "fetch_batch: ruta fuera de los raíles (almacenamiento compartido " +
+                        "o la zona de paso del canal): $bad"
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    /**
+     * fetch_batch: preflight + registry. Each path is stat'ed with
+     * shell identity; the per-file verdicts travel in the result
+     * and the batch waits in the FetchStore for the client's
+     * fetch_start. A file that fails preflight does not fail the
+     * batch — it is marked and skipped in the stream. The op
+     * itself fails only on rail violations (check) or when the
+     * totals break the caps.
+     */
+    private fun fetchBatch(order: Order): OrderResult {
+        checkFetchBatch(order)?.let { return OrderResult(order.id, false, it) }
+        val parsed = FetchFiles.parsePaths(order.args["paths"].orEmpty())
+        val paths = (parsed as FetchFiles.Parsed.Ok).paths.map { FetchFiles.validatePath(it)!! }
+        val entries = paths.map { path ->
+            val result = runner.run(Commands.fetchStat(path))
+            val stat = if (result.ok) FetchFiles.parseStat(result.stdout) else null
+            when {
+                stat == null -> FetchStore.FileEntry(
+                    path, FetchFiles.nameOf(path), 0, false,
+                    "no se pudo leer (stat falló)",
+                )
+                !stat.second -> FetchStore.FileEntry(
+                    path, FetchFiles.nameOf(path), stat.first, false,
+                    "no es un fichero regular",
+                )
+                stat.first > FetchFiles.MAX_FILE_BYTES -> FetchStore.FileEntry(
+                    path, FetchFiles.nameOf(path), stat.first, false,
+                    "supera el tope por fichero de ${FetchFiles.MAX_FILE_BYTES} bytes",
+                )
+                else -> FetchStore.FileEntry(path, FetchFiles.nameOf(path), stat.first, true)
+            }
+        }
+        val total = entries.filter { it.ok }.sumOf { it.size }
+        if (total > FetchFiles.MAX_TOTAL_BYTES) {
+            return OrderResult(
+                order.id, false,
+                "fetch_batch: el total ($total bytes) supera el tope de " +
+                    "${FetchFiles.MAX_TOTAL_BYTES}; divide la cosecha",
+            )
+        }
+        val batchId = "fetch-" + order.id.take(24)
+        fetches.put(FetchStore.Batch(batchId, entries, System.currentTimeMillis()))
+        val okCount = entries.count { it.ok }
+        val filesJson = org.json.JSONArray().apply {
+            entries.forEach { entry ->
+                put(
+                    org.json.JSONObject()
+                        .put("path", entry.path)
+                        .put("name", entry.name)
+                        .put("size", entry.size)
+                        .put("ok", entry.ok)
+                        .put("detail", entry.detail),
+                )
+            }
+        }
+        val output = org.json.JSONObject()
+            .put("batchId", batchId)
+            .put("files", filesJson)
+            .toString()
+        return OrderResult(
+            order.id, true,
+            "fetch_batch: $okCount/${entries.size} ficheros listos ($total bytes)",
+            output,
+        )
     }
 
     /**
@@ -324,6 +407,7 @@ class Executor(
             OP_LOGCAT -> logcat(order)
             OP_TOMBSTONE -> tombstone(order)
             OP_MEMINFO -> meminfo(order)
+            OP_FETCH_BATCH -> fetchBatch(order)
             OP_TAP_INPUT -> tapInput(order)
             OP_SWIPE_INPUT -> swipeInput(order)
             OP_INPUT_SEQUENCE -> inputSequence(order)
@@ -742,6 +826,7 @@ class Executor(
         const val OP_LOGCAT = "logcat"
         const val OP_TOMBSTONE = "tombstone"
         const val OP_MEMINFO = "meminfo"
+        const val OP_FETCH_BATCH = "fetch_batch"
         const val OP_TAP_INPUT = "tap_input"
         const val OP_SWIPE_INPUT = "swipe_input"
         const val OP_INPUT_SEQUENCE = "input_sequence"
@@ -760,7 +845,7 @@ class Executor(
         val KNOWN_OPS = setOf(
             OP_LAUNCH_APP, OP_GRANT_PERMISSION, OP_REVOKE_PERMISSION,
             OP_UNINSTALL, OP_FORCE_STOP, OP_INSTALL_FROM_PATH, OP_SHELL,
-            OP_LOGCAT, OP_TOMBSTONE, OP_MEMINFO, OP_TAP_INPUT, OP_SWIPE_INPUT,
+            OP_LOGCAT, OP_TOMBSTONE, OP_MEMINFO, OP_FETCH_BATCH, OP_TAP_INPUT, OP_SWIPE_INPUT,
             OP_INPUT_SEQUENCE,
         ) + SCREEN_OPS
 

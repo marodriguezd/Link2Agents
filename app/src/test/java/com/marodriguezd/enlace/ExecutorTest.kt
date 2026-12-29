@@ -546,6 +546,68 @@ class ExecutorTest {
     }
 
     @Test
+    fun `fetch_batch refuses paths outside the rails without running anything`() {
+        val runner = FakeRunner(ShellResult(0, "", ""))
+        val result = executor(runner).execute(
+            order(
+                Executor.OP_FETCH_BATCH,
+                "paths" to """["/data/data/com.marodriguezd.enlace/files/x"]""",
+            ),
+            "AgentVM",
+        )
+        assertFalse(result.ok)
+        assertTrue(runner.commands.isEmpty())
+    }
+
+    @Test
+    fun `fetch_batch preflights each file and registers the batch`() {
+        val runner = QueueRunner(
+            ShellResult(0, "120 regular file", ""),
+            ShellResult(1, "", "stat: no existe"),
+            ShellResult(0, "4096 directory", ""),
+        )
+        val exec = executor(runner)
+        val result = exec.execute(
+            order(
+                Executor.OP_FETCH_BATCH,
+                "paths" to """["/storage/emulated/0/a.srt","/sdcard/b.srt","/storage/emulated/0/dir"]""",
+            ),
+            "AgentVM",
+        )
+        assertTrue(result.ok)
+        val out = org.json.JSONObject(result.output)
+        val files = out.getJSONArray("files")
+        assertEquals(3, files.length())
+        assertTrue(files.getJSONObject(0).getBoolean("ok"))
+        assertEquals(120L, files.getJSONObject(0).getLong("size"))
+        assertFalse(files.getJSONObject(1).getBoolean("ok"))
+        assertFalse(files.getJSONObject(2).getBoolean("ok"))
+        // Las stats viajan con la ruta canónica como argv desnudo.
+        assertEquals(
+            listOf("stat", "-c", "%s %F", "/storage/emulated/0/b.srt"),
+            runner.commands[1],
+        )
+        val batch = exec.fetches.get(out.getString("batchId"))
+        assertTrue(batch != null)
+        assertEquals(3, batch!!.files.size)
+    }
+
+    @Test
+    fun `fetch_batch refuses when the total breaks the cap`() {
+        val big = ShellResult(0, "1900000000 regular file", "")
+        val runner = QueueRunner(big, big)
+        val result = executor(runner).execute(
+            order(
+                Executor.OP_FETCH_BATCH,
+                "paths" to """["/storage/emulated/0/a.bin","/storage/emulated/0/b.bin"]""",
+            ),
+            "AgentVM",
+        )
+        assertFalse(result.ok)
+        assertTrue(result.detail.contains("supera el tope"))
+    }
+
+    @Test
     fun `tombstone distinguishes no tombstone from no access`() {
         val none = executor(FakeRunner(ShellResult(0, "SIN_TOMBSTONE", ""))).execute(
             order(Executor.OP_TOMBSTONE, "package" to "com.marodriguezd.aura"),

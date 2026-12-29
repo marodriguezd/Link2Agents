@@ -77,6 +77,18 @@ class ShizukuShellRunner(private val context: Context) : ShellRunner {
         }.getOrNull()
     }
 
+    /**
+     * Reads one chunk of a file with shell identity (fetch_batch):
+     * the bytes of shared storage the app process itself cannot
+     * read. Null only when the service cannot be bound; an empty
+     * array means EOF or a read error (the caller knows the exact
+     * size and treats a short read as a failure).
+     */
+    fun readChunk(path: String, offset: Long, length: Int): ByteArray? {
+        val svc = ensureBound() ?: return null
+        return runCatching { svc.readChunk(path, offset, length) }.getOrNull()
+    }
+
     private fun ensureBound(): IShellService? {
         service?.let { return it }
         synchronized(this) {
@@ -96,7 +108,7 @@ class ShizukuShellRunner(private val context: Context) : ShellRunner {
     }
 
     private companion object {
-        const val SERVICE_VERSION = 2
+        const val SERVICE_VERSION = 3
         const val BIND_TIMEOUT_MS = 10_000L
     }
 }

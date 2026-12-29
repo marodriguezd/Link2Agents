@@ -55,6 +55,9 @@ class MiniWsServer(
     interface Connection {
         val remoteAddress: String
         fun send(text: String)
+
+        /** One binary frame (fetch_batch chunks; uploads ride the same opcode inbound). */
+        fun sendBinary(payload: ByteArray)
         fun close(code: Int = 1000, reason: String = "")
     }
 
@@ -268,6 +271,10 @@ class MiniWsServer(
 
         override fun send(text: String) {
             sendFrame(OP_TEXT, text.toByteArray(Charsets.UTF_8))
+        }
+
+        override fun sendBinary(payload: ByteArray) {
+            sendFrame(OP_BINARY, payload)
         }
 
         fun sendFrame(opcode: Int, payload: ByteArray) {

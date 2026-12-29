@@ -166,6 +166,14 @@ object Commands {
     fun meminfo(packageName: String): List<String> =
         listOf("dumpsys", "meminfo", packageName)
 
+    /**
+     * fetch_batch preflight: size + kind of one file ("1234
+     * regular file"). The path travels as a bare argv element;
+     * FetchFiles validated it before it gets here.
+     */
+    fun fetchStat(path: String): List<String> =
+        listOf("stat", "-c", "%s %F", path)
+
     fun latestTombstone(packageName: String): List<String> = listOf(
         "sh",
         "-c",
