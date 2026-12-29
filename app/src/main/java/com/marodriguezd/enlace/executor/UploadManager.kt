@@ -245,9 +245,20 @@ class UploadManager(
         /** Write buffer of an upload session's stream (F3). */
         const val BUFFER_BYTES = 256 * 1024
         private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
-        private val SAFE_NAME_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*\\.apk$")
 
-        /** Only a plain `.apk` basename is acceptable — no paths, no tricks. */
+        /**
+         * Any plain basename is acceptable — no paths, no tricks.
+         * The rail was `.apk`-only while uploads existed only to be
+         * installed; push_batch (29 Dec 2026) made the tray a
+         * general file channel (a batch of one is the delivery),
+         * and a name in the tray is inert: nothing there is ever
+         * executed or installed by name — installs still demand
+         * the `.apk` suffix at their own check, and deliveries
+         * copy bytes to a validated destination.
+         */
+        private val SAFE_NAME_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+        /** Only a plain basename is acceptable — no paths, no tricks. */
         fun sanitizeFileName(name: String): String? {
             val base = name.substringAfterLast('/').substringAfterLast('\\')
             return if (SAFE_NAME_REGEX.matches(base)) base else null

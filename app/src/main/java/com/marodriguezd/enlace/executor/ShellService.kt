@@ -49,7 +49,7 @@ class ShellService : IShellService.Stub() {
         return result.toString()
     }
 
-    override fun stageApk(
+    override fun stageFile(
         fd: android.os.ParcelFileDescriptor?,
         name: String?,
     ): String {
@@ -57,9 +57,9 @@ class ShellService : IShellService.Stub() {
         return runCatching {
             val dir = java.io.File("/data/local/tmp/enlace")
             dir.mkdirs()
-            val safeName = (name ?: "upload.apk")
+            val safeName = (name ?: "upload.bin")
                 .substringAfterLast('/')
-                .ifBlank { "upload.apk" }
+                .ifBlank { "upload.bin" }
             val target = java.io.File(dir, safeName)
             java.io.FileInputStream(fd.fileDescriptor).use { input ->
                 java.io.FileOutputStream(target).use { output ->

@@ -107,6 +107,9 @@ export const ARG_RULES: Readonly<Record<string, Readonly<Record<string, ArgRule>
   fetch_batch: {
     paths: { type: "string", required: true },
   },
+  push_batch: {
+    files: { type: "string", required: true },
+  },
   tap_input: {
     x: COORDINATE_ARG,
     y: COORDINATE_ARG,

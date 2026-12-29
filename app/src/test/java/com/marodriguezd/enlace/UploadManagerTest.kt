@@ -113,22 +113,33 @@ class UploadManagerTest {
     }
 
     @Test
-    fun `path tricks and non-apk names never start`() {
+    fun `path tricks are stripped to an inert basename, bad names never start`() {
         val uploads = manager()
+        // A traversal attempt cannot escape the tray: sanitize
+        // keeps only the basename, and the name that lands is
+        // inert (nothing is executed or installed by name —
+        // installs keep their own .apk check).
+        assertEquals("passwd", UploadManager.sanitizeFileName("../../etc/passwd"))
         assertTrue(
-            uploads.begin("u5", "../../etc/passwd", 10, "a".repeat(64))
+            uploads.begin("u5a", "../../etc/passwd", 10, "a".repeat(64))
+                is UploadManager.BeginResult.Ok,
+        )
+        // Since push_batch (29 Dec 2026) the tray is a general
+        // file channel: a plain basename of any type is fine.
+        assertTrue(
+            uploads.begin("u5b", "troyano.sh", 10, "a".repeat(64))
+                is UploadManager.BeginResult.Ok,
+        )
+        assertTrue(
+            uploads.begin("u5c", "con espacio.apk", 10, "a".repeat(64))
                 is UploadManager.BeginResult.Rejected,
         )
         assertTrue(
-            uploads.begin("u5", "troyano.sh", 10, "a".repeat(64))
+            uploads.begin("u5d", ".oculto", 10, "a".repeat(64))
                 is UploadManager.BeginResult.Rejected,
         )
         assertTrue(
-            uploads.begin("u5", "con espacio.apk", 10, "a".repeat(64))
-                is UploadManager.BeginResult.Rejected,
-        )
-        assertTrue(
-            uploads.begin("u5", "ok.apk", UploadManager.MAX_UPLOAD_BYTES + 1, "a".repeat(64))
+            uploads.begin("u5e", "ok.apk", UploadManager.MAX_UPLOAD_BYTES + 1, "a".repeat(64))
                 is UploadManager.BeginResult.Rejected,
         )
         // El tope es 2 GiB (modelos, no solo APKs): el máximo exacto entra.
@@ -138,7 +149,7 @@ class UploadManagerTest {
                 is UploadManager.BeginResult.Ok,
         )
         assertTrue(
-            uploads.begin("u5", "ok.apk", 10, "no-es-un-hash")
+            uploads.begin("u5f", "ok.apk", 10, "no-es-un-hash")
                 is UploadManager.BeginResult.Rejected,
         )
     }

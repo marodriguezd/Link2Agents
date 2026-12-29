@@ -184,6 +184,85 @@ object Commands {
         path,
     )
 
+    /**
+     * push_batch delivery to a shared-storage destination
+     * (Download or a fleet app's external files dir): mkdir,
+     * existence rail, copy, then the destination's own SHA-256
+     * and size on stdout for the Executor to compare against the
+     * source's — the delivery counts only when they match
+     * (PushFiles.parseDeliverOutput). Every value travels as a
+     * bare $n argv element, already validated by PushFiles and
+     * the Executor's checks; nothing is interpolated.
+     * $1 = staged source, $2 = destination dir, $3 = file name,
+     * $4 = overwrite ("true"/"false").
+     */
+    fun deliverShared(
+        src: String,
+        destDir: String,
+        name: String,
+        overwrite: Boolean,
+    ): List<String> = listOf(
+        "sh",
+        "-c",
+        "mkdir -p \"\$2\" || { echo FALLO_MKDIR; exit 0; }; " +
+            "if [ -e \"\$2/\$3\" ] && [ \"\$4\" != \"true\" ]; then echo DEST_EXISTE; exit 0; fi; " +
+            "cp \"\$1\" \"\$2/\$3\" || { echo FALLO_COPIA; exit 0; }; " +
+            "sha256sum \"\$2/\$3\"; stat -c %s \"\$2/\$3\"",
+        "sh",
+        src,
+        destDir,
+        name,
+        overwrite.toString(),
+    )
+
+    /**
+     * push_batch delivery into a fleet app's private files dir.
+     * The shell identity cannot write /data/data/<pkg> (app-uid
+     * owned); the only rail is `run-as`, which Android grants
+     * solely for debuggable builds — a non-debuggable package is
+     * refused honestly (NO_DEBUGGABLE), never worked around.
+     * The bytes enter through tee with the staged file as the
+     * outer shell's stdin (shell reads the staging area fine).
+     * $1 = package, $2 = dir relative to the data dir ("files…"),
+     * $3 = file name, $4 = staged source, $5 = overwrite.
+     */
+    fun deliverFilesDir(
+        pkg: String,
+        relDir: String,
+        name: String,
+        src: String,
+        overwrite: Boolean,
+    ): List<String> = listOf(
+        "sh",
+        "-c",
+        "run-as \"\$1\" id >/dev/null 2>&1 || { echo NO_DEBUGGABLE; exit 0; }; " +
+            "run-as \"\$1\" mkdir -p \"\$2\" || { echo FALLO_MKDIR; exit 0; }; " +
+            "if run-as \"\$1\" test -e \"\$2/\$3\" && [ \"\$5\" != \"true\" ]; " +
+            "then echo DEST_EXISTE; exit 0; fi; " +
+            "run-as \"\$1\" tee \"\$2/\$3\" < \"\$4\" >/dev/null || { echo FALLO_COPIA; exit 0; }; " +
+            "run-as \"\$1\" sha256sum \"\$2/\$3\"; run-as \"\$1\" stat -c %s \"\$2/\$3\"",
+        "sh",
+        pkg,
+        relDir,
+        name,
+        src,
+        overwrite.toString(),
+    )
+
+    /** Removes one file with shell identity (cleanup of a staged
+     *  copy or of a destination copy that failed verification). */
+    fun removeFile(path: String): List<String> = listOf("rm", "-f", path)
+
+    /** The files_dir counterpart of [removeFile], via run-as. */
+    fun removeFilesDirFile(pkg: String, relPath: String): List<String> = listOf(
+        "sh",
+        "-c",
+        "run-as \"\$1\" rm -f \"\$2\"",
+        "sh",
+        pkg,
+        relPath,
+    )
+
     fun latestTombstone(packageName: String): List<String> = listOf(
         "sh",
         "-c",

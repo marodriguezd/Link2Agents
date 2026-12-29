@@ -104,7 +104,7 @@ class EnlaceService : Service() {
                     metrics.widthPixels to metrics.heightPixels
                 }.getOrNull()
             },
-            apkStager = { path -> shellRunner.stageApk(java.io.File(path)) },
+            fileStager = { path -> shellRunner.stageFile(java.io.File(path)) },
         )
         val orders = Executors.newSingleThreadScheduledExecutor()
         orderExecutor = orders

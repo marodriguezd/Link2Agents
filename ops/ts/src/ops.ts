@@ -44,6 +44,7 @@ export type OpName =
   | "tombstone"
   | "meminfo"
   | "fetch_batch"
+  | "push_batch"
   | "tap_input"
   | "swipe_input"
   | "input_sequence";
@@ -203,6 +204,16 @@ export function fetchBatch(args: FetchBatchArgs): Command<FetchBatchArgs> {
   return { op: "fetch_batch", args };
 }
 
+export type PushBatchArgs = {
+  /** JSON array of {path, dest, package?, subdir?, overwrite?} entries. */
+  files: string;
+};
+
+export function pushBatch(args: PushBatchArgs): Command<PushBatchArgs> {
+  assertValidCommand("push_batch", args);
+  return { op: "push_batch", args };
+}
+
 export function tapInput(args: TapInputArgs): Command<TapInputArgs> {
   assertValidCommand("tap_input", args);
   return { op: "tap_input", args };
@@ -221,7 +232,7 @@ export function inputSequence(
 }
 
 /**
- * Registro op → constructor, con las 18 operaciones del catálogo.
+ * Registro op → constructor, con las operaciones del catálogo.
  * El chequeo de deriva (scripts/check-catalog.py) y el test de
  * conformidad leen este conjunto: debe ser idéntico al catálogo.
  */
@@ -244,6 +255,7 @@ export const BUILDERS = {
   tombstone: (args: TombstoneArgs) => tombstone(args),
   meminfo: (args: MeminfoArgs) => meminfo(args),
   fetch_batch: (args: FetchBatchArgs) => fetchBatch(args),
+  push_batch: (args: PushBatchArgs) => pushBatch(args),
   tap_input: (args: TapInputArgs) => tapInput(args),
   swipe_input: (args: SwipeInputArgs) => swipeInput(args),
   input_sequence: (args: InputSequenceArgs) => inputSequence(args),

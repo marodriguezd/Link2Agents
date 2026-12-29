@@ -29,7 +29,7 @@ KNOWN_OPS = {
     "ping", "launch_app", "grant_permission", "revoke_permission",
     "uninstall", "force_stop", "install_from_path", "shell", "screen_tree", "tap",
     "swipe", "type_text", "press_key", "screenshot",
-    "logcat", "tombstone", "meminfo", "fetch_batch", "tap_input", "swipe_input", "input_sequence",
+    "logcat", "tombstone", "meminfo", "fetch_batch", "push_batch", "tap_input", "swipe_input", "input_sequence",
 }
 
 # The fake's mirror of the bridge catalog (ops/catalog.json
@@ -44,6 +44,7 @@ class FakeApp:
         self.uploaded: dict[str, bytes] = {}
         self.installed: list[str] = []
         self.launched: list[str] = []
+        self.pushed: list[dict] = []
         self.input_events: list[tuple] = []
         # Upload mirror: seqs whose first ack is swallowed, to prove
         # the client resends and the receiver re-acks idempotently.
@@ -328,6 +329,38 @@ class FakeApp:
                 "ok": True,
                 "detail": "fetch_batch (fake)",
                 "output": json.dumps({"batchId": batch_id, "files": entries}),
+            }
+        if op == "push_batch":
+            manifest = json.loads(args["files"])
+            verdicts = []
+            for entry in manifest:
+                name = entry["path"].rsplit("/", 1)[-1]
+                if entry["path"] not in self.uploaded:
+                    verdicts.append({
+                        "path": entry["path"], "name": name, "dest": "",
+                        "size": 0, "sha256": "", "ok": False,
+                        "detail": "no está en la bandeja de subidas",
+                    })
+                elif name == "ya-existe.bin" and entry.get("overwrite") != "true":
+                    verdicts.append({
+                        "path": entry["path"], "name": name,
+                        "dest": "/storage/emulated/0/Download/ya-existe.bin",
+                        "size": 0, "sha256": "", "ok": False,
+                        "detail": "ya existe en destino y overwrite es false",
+                    })
+                else:
+                    self.pushed.append(entry)
+                    verdicts.append({
+                        "path": entry["path"], "name": name,
+                        "dest": f"/storage/emulated/0/Download/{name}",
+                        "size": 0, "sha256": "", "ok": True,
+                        "detail": "entregado y verificado en destino",
+                    })
+            ok_count = sum(1 for v in verdicts if v["ok"])
+            return {
+                "ok": True,
+                "detail": f"push_batch (fake): {ok_count}/{len(verdicts)}",
+                "output": json.dumps({"files": verdicts}),
             }
         if op == "screenshot":
             return {
@@ -862,6 +895,40 @@ def test_fetch_files_harvests_a_batch_with_per_file_verdicts(tmp_path: Path):
         assert third.name == "clip1.srt__2"
         # Sin temporales huérfanos.
         assert not list(tmp_path.glob("*.part"))
+
+    run_with_app(app, scenario)
+
+
+def test_push_files_delivers_a_batch_with_per_file_verdicts(tmp_path: Path):
+    app = FakeApp()
+    good = tmp_path / "modelo.gguf"
+    good.write_bytes(b"pesos" * 100)
+    blocked = tmp_path / "ya-existe.bin"
+    blocked.write_bytes(b"choque de nombre")
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            results = await device.push_files(
+                [
+                    {"local": good, "dest": "downloads"},
+                    {"local": blocked, "dest": "downloads"},
+                    {
+                        "local": good,
+                        "dest": "external",
+                        "package": "com.marodriguezd.auratranscribe",
+                        "subdir": "packs",
+                    },
+                ]
+            )
+        # Un fallo dentro del lote no tumba el resto: veredictos
+        # por fichero, en el orden pedido.
+        assert [r["ok"] for r in results] == [True, False, True]
+        assert "ya existe" in results[1]["detail"]
+        assert results[0]["dest"].endswith("/Download/modelo.gguf")
+        # El manifiesto viajó con los destinos pedidos.
+        assert [p["dest"] for p in app.pushed] == ["downloads", "external"]
+        assert app.pushed[1]["package"] == "com.marodriguezd.auratranscribe"
+        assert app.pushed[1]["subdir"] == "packs"
 
     run_with_app(app, scenario)
 

@@ -472,8 +472,13 @@ class DeviceSession:
             log.debug("ack duplicado tardío (nextSeq %s < %s); sigo esperando",
                       next_seq, want_next)
 
-    async def upload_apk(self, local_path: Path) -> str:
-        """Sube un APK en trozos verificados; devuelve la ruta en el teléfono."""
+    async def upload_file(self, local_path: Path) -> str:
+        """Sube un fichero en trozos verificados; devuelve la ruta en el teléfono.
+
+        La bandeja de subidas es un canal general de ficheros
+        (push_batch, 29 dic 2026): el nombre histórico `upload_apk`
+        queda como alias porque la subida nació para instalar.
+        """
         source = _FileSource(local_path)
         upload_id = uuid.uuid4().hex
         queue: asyncio.Queue = asyncio.Queue()
@@ -587,10 +592,85 @@ class DeviceSession:
                 acked = nxt
                 stalls = 0
 
+    async def upload_apk(self, local_path: Path) -> str:
+        """Alias histórico de [upload_file] (la subida nació para APKs)."""
+        return await self.upload_file(local_path)
+
     async def install_apk(self, local_path: Path) -> dict:
         """La operación completa de la salida: subir el APK e instalarlo."""
         remote = await self.upload_apk(local_path)
         return await self.order("install_from_path", {"path": remote})
+
+    async def push_files(
+        self, items: list[dict], timeout: float = 1800.0
+    ) -> list[dict]:
+        """La entrega batch (op `push_batch`, 29 dic 2026).
+
+        Cada item es un dict con `local` (Path del fichero aquí),
+        `dest` ("downloads" | "external" | "files_dir") y, según el
+        destino, `package` (flota), `subdir` y `overwrite` (bool).
+        El método sube cada fichero por el canal de subida — su
+        SHA-256 ya verifica en streaming al aterrizar en la
+        bandeja — y manda UNA orden push_batch con el manifiesto;
+        la app copia cada fichero a su destino y verifica tamaño
+        y SHA-256 en destino antes de darlo por entregado. Un
+        fichero que falla (en la subida o en la entrega) no tumba
+        el lote: la lista devuelta lleva un veredicto por item, en
+        el orden pedido, con `ok`, `detail` y el `dest` final que
+        reporta el teléfono. Un lote de uno es la entrega genérica:
+        no hay otra ruta de envío.
+        """
+        results: list[dict | None] = [None] * len(items)
+        manifest: list[dict] = []
+        slots: list[int] = []
+        for index, item in enumerate(items):
+            local = Path(item["local"])
+            try:
+                remote = await self.upload_file(local)
+            except DeviceError as exc:
+                results[index] = {
+                    "local": str(local),
+                    "name": local.name,
+                    "ok": False,
+                    "detail": f"la subida falló: {exc}",
+                    "dest": "",
+                }
+                continue
+            entry: dict = {"path": remote, "dest": item["dest"]}
+            if item.get("package"):
+                entry["package"] = item["package"]
+            if item.get("subdir"):
+                entry["subdir"] = item["subdir"]
+            entry["overwrite"] = "true" if item.get("overwrite") else "false"
+            manifest.append(entry)
+            slots.append(index)
+        if manifest:
+            res = await self.order(
+                "push_batch",
+                {"files": json.dumps(manifest)},
+                timeout=timeout,
+            )
+            if not res.get("ok"):
+                raise DeviceError(f"push_batch rechazado: {res.get('detail')}")
+            verdicts = json.loads(res.get("output") or "{}").get("files", [])
+            for slot, verdict in zip(slots, verdicts):
+                results[slot] = {
+                    "local": str(items[slot]["local"]),
+                    "name": verdict.get("name", Path(items[slot]["local"]).name),
+                    "ok": bool(verdict.get("ok")),
+                    "detail": verdict.get("detail", ""),
+                    "dest": verdict.get("dest", ""),
+                }
+            for slot in slots:
+                if results[slot] is None:
+                    results[slot] = {
+                        "local": str(items[slot]["local"]),
+                        "name": Path(items[slot]["local"]).name,
+                        "ok": False,
+                        "detail": "sin veredicto del teléfono",
+                        "dest": "",
+                    }
+        return [r for r in results if r is not None]
 
     # -- pantalla -----------------------------------------------------------
 
