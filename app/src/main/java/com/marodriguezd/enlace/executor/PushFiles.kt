@@ -1,5 +1,6 @@
 package com.marodriguezd.enlace.executor
 
+import android.annotation.SuppressLint
 import java.io.InputStream
 import java.security.MessageDigest
 import org.json.JSONArray
@@ -133,7 +134,15 @@ object PushFiles {
     /** files_dir directory relative to the app's data dir (run-as cwd). */
     fun filesDirRelDir(item: Item): String = "files" + subdirSuffix(item)
 
-    /** The full destination path, as reported in the verdict. */
+    /**
+     * The full destination path, as reported in the verdict.
+     * The "/data/data/…" literal is a display string for another
+     * app's private dir — the app process never opens it (the
+     * write itself goes through run-as with shell identity), so
+     * the SdCardPath rail, which guards the app's own file
+     * access, does not apply here (same call as FetchFiles).
+     */
+    @SuppressLint("SdCardPath")
     fun destDisplay(item: Item): String = when (item.dest) {
         DEST_FILES_DIR -> "/data/data/${item.pkg}/" + filesDirRelDir(item) + "/" + item.name
         else -> sharedDestDir(item) + "/" + item.name
@@ -150,6 +159,8 @@ object PushFiles {
         object DestExists : DeliverOutcome()
         /** files_dir only: the package is not debuggable for run-as. */
         object NotDebuggable : DeliverOutcome()
+        /** The destination path is a symlink: never written through. */
+        object DestSymlink : DeliverOutcome()
         /** Anything else the script reported (marker line). */
         data class Failed(val detail: String) : DeliverOutcome()
     }
@@ -166,6 +177,7 @@ object PushFiles {
         return when {
             first == "DEST_EXISTE" -> DeliverOutcome.DestExists
             first == "NO_DEBUGGABLE" -> DeliverOutcome.NotDebuggable
+            first == "DEST_ENLACE" -> DeliverOutcome.DestSymlink
             first.startsWith("FALLO") -> DeliverOutcome.Failed("el script de entrega dijo: $first")
             lines.size >= 2 -> {
                 val sha = first.split(' ').firstOrNull().orEmpty()

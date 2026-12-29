@@ -205,6 +205,7 @@ object Commands {
         "sh",
         "-c",
         "mkdir -p \"\$2\" || { echo FALLO_MKDIR; exit 0; }; " +
+            "if [ -L \"\$2/\$3\" ]; then echo DEST_ENLACE; exit 0; fi; " +
             "if [ -e \"\$2/\$3\" ] && [ \"\$4\" != \"true\" ]; then echo DEST_EXISTE; exit 0; fi; " +
             "cp \"\$1\" \"\$2/\$3\" || { echo FALLO_COPIA; exit 0; }; " +
             "sha256sum \"\$2/\$3\"; stat -c %s \"\$2/\$3\"",
@@ -237,6 +238,7 @@ object Commands {
         "-c",
         "run-as \"\$1\" id >/dev/null 2>&1 || { echo NO_DEBUGGABLE; exit 0; }; " +
             "run-as \"\$1\" mkdir -p \"\$2\" || { echo FALLO_MKDIR; exit 0; }; " +
+            "if run-as \"\$1\" test -L \"\$2/\$3\"; then echo DEST_ENLACE; exit 0; fi; " +
             "if run-as \"\$1\" test -e \"\$2/\$3\" && [ \"\$5\" != \"true\" ]; " +
             "then echo DEST_EXISTE; exit 0; fi; " +
             "run-as \"\$1\" tee \"\$2/\$3\" < \"\$4\" >/dev/null || { echo FALLO_COPIA; exit 0; }; " +

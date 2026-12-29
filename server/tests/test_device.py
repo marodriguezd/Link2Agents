@@ -337,7 +337,8 @@ class FakeApp:
                 name = entry["path"].rsplit("/", 1)[-1]
                 if entry["path"] not in self.uploaded:
                     verdicts.append({
-                        "path": entry["path"], "name": name, "dest": "",
+                        "path": entry["path"], "name": name,
+                        "dest": f"/storage/emulated/0/Download/{name}",
                         "size": 0, "sha256": "", "ok": False,
                         "detail": "no está en la bandeja de subidas",
                     })
@@ -929,6 +930,26 @@ def test_push_files_delivers_a_batch_with_per_file_verdicts(tmp_path: Path):
         assert [p["dest"] for p in app.pushed] == ["downloads", "external"]
         assert app.pushed[1]["package"] == "com.marodriguezd.auratranscribe"
         assert app.pushed[1]["subdir"] == "packs"
+
+    run_with_app(app, scenario)
+
+
+def test_push_files_survives_a_missing_local_file(tmp_path: Path):
+    app = FakeApp()
+    good = tmp_path / "presente.bin"
+    good.write_bytes("aquí estoy".encode())
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            results = await device.push_files(
+                [
+                    {"local": tmp_path / "fantasma.bin", "dest": "downloads"},
+                    {"local": good, "dest": "downloads"},
+                ]
+            )
+        # El fichero que no existe falla solo él; el lote sigue.
+        assert [r["ok"] for r in results] == [False, True]
+        assert "la subida falló" in results[0]["detail"]
 
     run_with_app(app, scenario)
 

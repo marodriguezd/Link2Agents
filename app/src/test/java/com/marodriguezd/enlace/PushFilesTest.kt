@@ -169,6 +169,10 @@ class PushFilesTest {
             PushFiles.DeliverOutcome.NotDebuggable,
             PushFiles.parseDeliverOutput("NO_DEBUGGABLE"),
         )
+        assertEquals(
+            PushFiles.DeliverOutcome.DestSymlink,
+            PushFiles.parseDeliverOutput("DEST_ENLACE"),
+        )
         assertTrue(
             PushFiles.parseDeliverOutput("FALLO_COPIA") is PushFiles.DeliverOutcome.Failed,
         )

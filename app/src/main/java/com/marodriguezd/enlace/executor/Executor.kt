@@ -410,6 +410,13 @@ class Executor(
         for (index in ready) {
             val item = items[index]
             val file = java.io.File(item.path)
+            // A duplicated manifest entry delivers its file on the
+            // first pass and deletes the source: the second entry
+            // finds the tray empty and says so, not a staging error.
+            if (!file.isFile) {
+                verdict(index, false, "el origen ya no está en la bandeja (¿entrada duplicada en el lote?)")
+                continue
+            }
             val size = sizes[index]
             val sha = runCatching {
                 file.inputStream().use { PushFiles.sha256Hex(it) }
@@ -429,6 +436,21 @@ class Executor(
             }
             fun unstaged() {
                 if (staged != item.path) runner.run(Commands.removeFile(staged))
+            }
+            // Removes the destination copy: a copy that did not
+            // verify — or never got the chance to — never stays
+            // behind looking delivered (fresh critic, PR #39, M-1).
+            fun removeDest() {
+                if (item.dest == PushFiles.DEST_FILES_DIR) {
+                    runner.run(
+                        Commands.removeFilesDirFile(
+                            item.pkg!!,
+                            PushFiles.filesDirRelDir(item) + "/" + item.name,
+                        ),
+                    )
+                } else {
+                    runner.run(Commands.removeFile(PushFiles.destDisplay(item)))
+                }
             }
             val argv = when (item.dest) {
                 PushFiles.DEST_FILES_DIR -> Commands.deliverFilesDir(
@@ -456,16 +478,7 @@ class Executor(
                     } else {
                         // A copy that does not verify is removed;
                         // the tray source stays for a retry.
-                        if (item.dest == PushFiles.DEST_FILES_DIR) {
-                            runner.run(
-                                Commands.removeFilesDirFile(
-                                    item.pkg!!,
-                                    PushFiles.filesDirRelDir(item) + "/" + item.name,
-                                ),
-                            )
-                        } else {
-                            runner.run(Commands.removeFile(PushFiles.destDisplay(item)))
-                        }
+                        removeDest()
                         unstaged()
                         verdict(index, false, "la verificación en destino no coincide (tamaño o SHA-256)")
                     }
@@ -474,11 +487,24 @@ class Executor(
                     unstaged()
                     verdict(index, false, "ya existe en destino y overwrite es false")
                 }
+                PushFiles.DeliverOutcome.DestSymlink -> {
+                    // Pre-existing state at the destination, like
+                    // DestExists: the link is not ours to remove.
+                    unstaged()
+                    verdict(index, false, "el destino es un enlace simbólico; no se escribe a través de enlaces")
+                }
                 PushFiles.DeliverOutcome.NotDebuggable -> {
                     unstaged()
-                    verdict(index, false, "el paquete no es debuggable: run-as no puede escribir su filesDir")
+                    verdict(
+                        index, false,
+                        "run-as no puede entrar en el paquete (¿no es debuggable o no está instalado?)",
+                    )
                 }
                 is PushFiles.DeliverOutcome.Failed -> {
+                    // The copy may be partial (failed cp/tee, a
+                    // timeout): it is removed like an unverified
+                    // one; the tray source stays for a retry.
+                    removeDest()
                     unstaged()
                     verdict(index, false, outcome.detail)
                 }

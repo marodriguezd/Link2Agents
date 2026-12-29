@@ -627,7 +627,10 @@ class DeviceSession:
             local = Path(item["local"])
             try:
                 remote = await self.upload_file(local)
-            except DeviceError as exc:
+            except (DeviceError, OSError) as exc:
+                # OSError incluido: un fichero local que no existe
+                # o no se puede leer es un fallo DE ESE FICHERO,
+                # no del lote (crítico fresco, PR #39, M-2).
                 results[index] = {
                     "local": str(local),
                     "name": local.name,

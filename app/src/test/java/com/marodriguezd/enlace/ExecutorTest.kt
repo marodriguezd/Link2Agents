@@ -219,6 +219,67 @@ class ExecutorTest {
     }
 
     @Test
+    fun `push batch delivers into a private files dir through run-as`() {
+        val file = trayFile("pack.bin", "pack de modelos".toByteArray())
+        val runner = QueueRunner(verifiedAnswer(file))
+        val manifest = "[{\"path\":\"${file.absolutePath}\",\"dest\":\"files_dir\"," +
+            "\"package\":\"com.marodriguezd.auratranscribe\",\"subdir\":\"packs\"}]"
+        val result = pushExec(runner).execute(
+            order(Executor.OP_PUSH_BATCH, "files" to manifest), "AgentVM",
+        )
+        assertTrue(result.detail, result.ok)
+        val verdict = org.json.JSONObject(result.output).getJSONArray("files").getJSONObject(0)
+        assertTrue(verdict.getBoolean("ok"))
+        assertEquals(
+            "/data/data/com.marodriguezd.auratranscribe/files/packs/pack.bin",
+            verdict.getString("dest"),
+        )
+        // The delivery went through the run-as script, package as $1.
+        val argv = runner.commands.single()
+        assertTrue(argv[2].contains("run-as"))
+        assertEquals("com.marodriguezd.auratranscribe", argv[4])
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun `push batch reports a files dir the shell cannot enter`() {
+        val file = trayFile("pack.bin", "pack".toByteArray())
+        val runner = QueueRunner(ShellResult(0, "NO_DEBUGGABLE", ""))
+        val manifest = "[{\"path\":\"${file.absolutePath}\",\"dest\":\"files_dir\"," +
+            "\"package\":\"com.marodriguezd.auratranscribe\"}]"
+        val result = pushExec(runner).execute(
+            order(Executor.OP_PUSH_BATCH, "files" to manifest), "AgentVM",
+        )
+        assertTrue(result.ok)
+        val verdict = org.json.JSONObject(result.output).getJSONArray("files").getJSONObject(0)
+        assertFalse(verdict.getBoolean("ok"))
+        assertTrue(verdict.getString("detail").contains("run-as"))
+        assertTrue(file.exists())
+    }
+
+    @Test
+    fun `push batch removes a failed copy so nothing partial stays behind`() {
+        val file = trayFile("big.bin", "a medias".toByteArray())
+        // The copy script reports failure; the removal follows.
+        val runner = QueueRunner(
+            ShellResult(0, "FALLO_COPIA", ""),
+            ShellResult(0, "", ""),
+        )
+        val manifest = "[{\"path\":\"${file.absolutePath}\",\"dest\":\"downloads\"}]"
+        val result = pushExec(runner).execute(
+            order(Executor.OP_PUSH_BATCH, "files" to manifest), "AgentVM",
+        )
+        assertTrue(result.ok)
+        val verdict = org.json.JSONObject(result.output).getJSONArray("files").getJSONObject(0)
+        assertFalse(verdict.getBoolean("ok"))
+        assertTrue(file.exists())
+        assertEquals(
+            listOf("rm", "-f", "/storage/emulated/0/Download/big.bin"),
+            runner.commands[1],
+        )
+    }
+
+    @Test
     fun `push batch rails reject bad manifests whole`() {
         val runner = FakeRunner()
         val exec = pushExec(runner)
