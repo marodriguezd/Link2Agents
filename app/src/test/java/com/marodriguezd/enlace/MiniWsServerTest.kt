@@ -28,6 +28,14 @@ class MiniWsServerTest {
         }
     }
 
+    private class BinaryBounceHandler : MiniWsServer.Handler {
+        override fun onOpen(conn: MiniWsServer.Connection) {}
+        override fun onMessage(conn: MiniWsServer.Connection, text: String) {}
+        override fun onBinaryMessage(conn: MiniWsServer.Connection, payload: ByteArray) {
+            conn.sendBinary(payload)
+        }
+    }
+
     private fun withServer(block: (Int) -> Unit) {
         val server = MiniWsServer("/enlace", EchoHandler())
         val port = server.start(InetAddress.getByName("127.0.0.1"), 0)
@@ -49,6 +57,27 @@ class MiniWsServerTest {
             client.sendFrame(0x2, payload)
             val got = handler.binaries.poll(5, TimeUnit.SECONDS)
             assertTrue(got != null && got.contentEquals(payload))
+            client.close()
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `a large binary frame is sent whole (fetch path, 127 length form)`() {
+        // Regresión C-1 (crítica fresca de la PR #37): el emisor no
+        // implementaba la forma de longitud 127 y todo envío de más
+        // de 64 KiB lanzaba; los chunks de fetch_batch son de 256 KiB.
+        val server = MiniWsServer("/enlace", BinaryBounceHandler())
+        val port = server.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            val client = RawWsClient.connect(port)
+            for (size in listOf(256 * 1024, 1024 * 1024)) {
+                val payload = ByteArray(size) { (it % 251).toByte() }
+                client.sendFrame(0x2, payload)
+                val echoed = client.readFrame()
+                assertTrue(echoed != null && echoed.payload.contentEquals(payload))
+            }
             client.close()
         } finally {
             server.stop()

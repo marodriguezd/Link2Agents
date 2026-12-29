@@ -167,12 +167,22 @@ object Commands {
         listOf("dumpsys", "meminfo", packageName)
 
     /**
-     * fetch_batch preflight: size + kind of one file ("1234
-     * regular file"). The path travels as a bare argv element;
-     * FetchFiles validated it before it gets here.
+     * fetch_batch preflight: resolves the path (a symlink in an
+     * intermediate component must not smuggle the read out of the
+     * rails — fresh critic, PR #37, L-1) and stats the RESOLVED
+     * path. Output: line 1 the resolved path (or SIN_RUTA), line
+     * 2 "size kind" ("1234 regular file"). The path travels as
+     * $1; FetchFiles validated it before it gets here and the
+     * Executor re-validates the resolved path.
      */
-    fun fetchStat(path: String): List<String> =
-        listOf("stat", "-c", "%s %F", path)
+    fun fetchStat(path: String): List<String> = listOf(
+        "sh",
+        "-c",
+        "rp=\$(realpath \"\$1\" 2>/dev/null) || { echo SIN_RUTA; exit 0; }; " +
+            "echo \"\$rp\"; stat -c \"%s %F\" \"\$rp\"",
+        "sh",
+        path,
+    )
 
     fun latestTombstone(packageName: String): List<String> = listOf(
         "sh",

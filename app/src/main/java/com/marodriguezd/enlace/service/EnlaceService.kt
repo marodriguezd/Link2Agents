@@ -24,6 +24,8 @@ import com.marodriguezd.enlace.config.CounterpartStore
 import com.marodriguezd.enlace.config.EnlaceConfig
 import com.marodriguezd.enlace.config.ShizukuGate
 import com.marodriguezd.enlace.executor.Executor
+import com.marodriguezd.enlace.executor.FetchAckTracker
+import com.marodriguezd.enlace.executor.FetchStreamer
 import com.marodriguezd.enlace.executor.OperationHistory
 import com.marodriguezd.enlace.executor.Order
 import com.marodriguezd.enlace.executor.ShizukuShellRunner
@@ -49,6 +51,7 @@ class EnlaceService : Service() {
 
     /** fetch_batch: per-batch client ack state (flow control). */
     private val fetchAcks = java.util.concurrent.ConcurrentHashMap<String, FetchAckTracker>()
+    private val fetchSessions = java.util.concurrent.ConcurrentHashMap<String, EnlaceListener.Session>()
     private var orderExecutor: ScheduledExecutorService? = null
     private var uploadChunkExecutor: java.util.concurrent.ExecutorService? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -110,6 +113,10 @@ class EnlaceService : Service() {
         // the window only works if acks flow while orders run).
         val uploadChunks = Executors.newSingleThreadExecutor()
         uploadChunkExecutor = uploadChunks
+        // fetch_batch (29 Dec 2026): the pull streaming gets its own
+        // thread too — a healthy harvest takes minutes and must
+        // never queue orders behind it (fresh critic, PR #37, M-1).
+        val fetchStream = Executors.newSingleThreadExecutor()
         // Piel TS (P2): the command ledger over the same history —
         // queue, dedupe, batches and sync all fold over this file.
         val ledger = com.marodriguezd.enlace.executor.CommandLedger(history)
@@ -224,9 +231,9 @@ class EnlaceService : Service() {
             },
             onFetch = { session, frame ->
                 when (frame.optString("type")) {
-                    "fetch_start" -> orders.execute {
+                    "fetch_start" -> fetchStream.execute {
                         runCatching {
-                            streamFetch(session, frame.optString("batchId"), executor.fetches, shellRunner)
+                            streamFetch(session, frame.optString("batchId"), executor.fetches, shellRunner, history)
                         }.onFailure { EnlaceState.appendLog("fetch_batch falló: ${it.message}") }
                     }
                     "fetch_ack" -> {
@@ -240,6 +247,11 @@ class EnlaceService : Service() {
             onSessionClosed = { session ->
                 // Bridges die with their session, like half uploads.
                 bridgeManager.closeSession(session)
+                // fetch_batch: a closed session cancels its streams
+                // (fresh critic, PR #37, H-1).
+                fetchSessions.entries.filter { it.value === session }.forEach { (batchId, _) ->
+                    fetchAcks[batchId]?.cancel()
+                }
                 // F5: a dropped session takes its half uploads with it.
                 val orphaned = uploadsBySession.remove(session).orEmpty()
                 orphaned.forEach { uploadManager.abort(it) }
@@ -732,18 +744,20 @@ class EnlaceService : Service() {
      * aborts the upload.
      */
     /**
-     * fetch_batch streaming (29 Dec 2026): for each prepared file,
-     * a fetch_file frame, its binary chunks read with shell
-     * identity (windowed by the client's fetch_ack, the upload
-     * discipline in reverse), and a fetch_file_end with the
-     * SHA-256 of exactly what was sent. A failed file is marked
-     * and the batch goes on; the batch ends with fetch_finish.
+     * fetch_batch wiring (29 Dec 2026): the protocol lives in
+     * FetchStreamer (executor package, unit-tested); here we only
+     * bind it to the session, register its ack tracker for
+     * fetch_ack frames and session-close cancellation, and close
+     * honestly: the fetch_finish carries the streamer's real
+     * outcome (an aborted batch never reads as success), and the
+     * delivery itself lands in the visible history.
      */
     private fun streamFetch(
         session: EnlaceListener.Session,
         batchId: String,
         fetches: com.marodriguezd.enlace.executor.FetchStore,
         shellRunner: ShizukuShellRunner,
+        history: OperationHistory,
     ) {
         val batch = fetches.get(batchId)
         if (batch == null) {
@@ -759,128 +773,57 @@ class EnlaceService : Service() {
         }
         val tracker = FetchAckTracker()
         fetchAcks[batchId] = tracker
-        var okCount = 0
-        var failCount = 0
+        fetchSessions[batchId] = session
+        var outcome: FetchStreamer.Outcome? = null
         try {
-            batch.files.forEachIndexed { index, entry ->
-                session.send(
-                    org.json.JSONObject()
-                        .put("type", "fetch_file")
-                        .put("batchId", batchId)
-                        .put("index", index)
-                        .put("name", entry.name)
-                        .put("size", entry.size)
-                        .put("ok", entry.ok)
-                        .put("detail", entry.detail)
-                        .toString(),
-                )
-                if (!entry.ok) {
-                    failCount++
-                    return@forEachIndexed
-                }
-                val digest = java.security.MessageDigest.getInstance("SHA-256")
-                var offset = 0L
-                var sentChunks = 0
-                var failure: String? = null
-                while (offset < entry.size) {
-                    if (sentChunks >= FETCH_WINDOW_CHUNKS &&
-                        !tracker.awaitUpto(
-                            index,
-                            sentChunks - FETCH_WINDOW_CHUNKS + 1,
-                            FETCH_ACK_TIMEOUT_MS,
-                        )
-                    ) {
-                        failure = "sin acuse del cliente (timeout)"
-                        break
-                    }
-                    val want = minOf(FETCH_CHUNK_BYTES.toLong(), entry.size - offset).toInt()
-                    val data = shellRunner.readChunk(entry.path, offset, want)
-                    when {
-                        data == null -> {
-                            failure = "la ruta shell no responde"
-                            break
-                        }
-                        data.isEmpty() -> {
-                            failure = "lectura vacía antes del tamaño declarado"
-                            break
-                        }
-                        else -> {
-                            session.sendBinary(data)
-                            digest.update(data)
-                            offset += data.size
-                            sentChunks++
-                        }
-                    }
-                }
-                if (failure == null && entry.size == 0L) {
-                    // A zero-byte file has no chunks; its hash is the empty hash.
-                }
-                val ok = failure == null && offset == entry.size
-                if (ok) okCount++ else failCount++
-                session.send(
-                    org.json.JSONObject()
-                        .put("type", "fetch_file_end")
-                        .put("batchId", batchId)
-                        .put("index", index)
-                        .put("ok", ok)
-                        .put(
-                            "sha256",
-                            if (ok) digest.digest().joinToString("") { "%02x".format(it) } else "",
-                        )
-                        .put("detail", failure ?: "")
-                        .toString(),
-                )
-            }
+            outcome = FetchStreamer(
+                readChunk = { path, offset, length -> shellRunner.readChunk(path, offset, length) },
+            ).stream(
+                batch,
+                tracker,
+                object : FetchStreamer.Sink {
+                    override fun text(frame: String) = session.send(frame)
+                    override fun binary(payload: ByteArray) = session.sendBinary(payload)
+                },
+            )
         } finally {
             fetchAcks.remove(batchId)
+            fetchSessions.remove(batchId)
             fetches.remove(batchId)
+            val done = outcome
+            val okAll = done != null && done.completed && done.failCount == 0
             runCatching {
                 session.send(
                     org.json.JSONObject()
                         .put("type", "fetch_finish")
                         .put("batchId", batchId)
-                        .put("ok", failCount == 0)
-                        .put("okCount", okCount)
-                        .put("failCount", failCount)
+                        .put("ok", okAll)
+                        .put("okCount", done?.okCount ?: 0)
+                        .put("failCount", done?.failCount ?: 0)
+                        .put("detail", done?.abortDetail ?: "error interno en el envío")
                         .toString(),
                 )
             }
-            EnlaceState.appendLog(
-                "fetch_batch $batchId enviado a ${session.counterpart}: $okCount bien, $failCount mal",
+            history.record(
+                OperationHistory.Entry(
+                    timestampMs = System.currentTimeMillis(),
+                    counterpart = session.counterpart ?: "sistema",
+                    op = "fetch_batch",
+                    summary = "recogida del batch $batchId",
+                    ok = okAll,
+                    detail = if (done == null) {
+                        "error interno en el envío"
+                    } else {
+                        "${done.okCount} ficheros entregados, ${done.failCount} fallidos" +
+                            if (done.abortDetail.isNotEmpty()) " — ${done.abortDetail}" else ""
+                    },
+                ),
             )
-        }
-    }
-
-    /** Cumulative per-file ack state for one running fetch batch. */
-    private class FetchAckTracker {
-        private val lock = Object()
-        private var index = -1
-        private var upto = 0
-
-        fun onAck(index: Int, upto: Int) {
-            synchronized(lock) {
-                if (index > this.index) {
-                    this.index = index
-                    this.upto = upto
-                } else if (index == this.index && upto > this.upto) {
-                    this.upto = upto
-                }
-                lock.notifyAll()
-            }
-        }
-
-        /** True when the client has acked at least [minUpto] chunks of [index]. */
-        fun awaitUpto(index: Int, minUpto: Int, timeoutMs: Long): Boolean {
-            val deadline = System.currentTimeMillis() + timeoutMs
-            synchronized(lock) {
-                while (true) {
-                    if (this.index > index) return true
-                    if (this.index == index && this.upto >= minUpto) return true
-                    val remaining = deadline - System.currentTimeMillis()
-                    if (remaining <= 0) return false
-                    lock.wait(remaining)
-                }
-            }
+            EnlaceState.appendLog(
+                "fetch_batch $batchId a ${session.counterpart}: " +
+                    "${done?.okCount ?: 0} bien, ${done?.failCount ?: 0} mal" +
+                    (done?.abortDetail?.takeIf { it.isNotEmpty() }?.let { " — $it" } ?: ""),
+            )
         }
     }
 
@@ -1025,10 +968,6 @@ class EnlaceService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val PRESENCE_SECONDS = 30L
 
-        /** fetch_batch streaming: chunk, window and ack timeout. */
-        private const val FETCH_CHUNK_BYTES = 256 * 1024
-        private const val FETCH_WINDOW_CHUNKS = 8
-        private const val FETCH_ACK_TIMEOUT_MS = 30_000L
         private const val AUTH_TIMEOUT_MS = 30_000L
         private const val WAKE_LOCK_TAG = "Enlace::PasadaWakeLock"
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L

@@ -289,6 +289,18 @@ class MiniWsServer(
                             (0x80 or opcode).toByte(), 126,
                             (payload.size ushr 8).toByte(), payload.size.toByte(),
                         )
+                        payload.size <= MAX_BINARY_FRAME_BYTES -> byteArrayOf(
+                            // The 127 form: an 8-byte big-endian length,
+                            // the exact mirror of what the reader accepts.
+                            // Missing until fetch_batch (fresh critic,
+                            // PR #37, C-1): sends over 64 KiB threw.
+                            (0x80 or opcode).toByte(), 127,
+                            0, 0, 0, 0,
+                            (payload.size ushr 24).toByte(),
+                            (payload.size ushr 16).toByte(),
+                            (payload.size ushr 8).toByte(),
+                            payload.size.toByte(),
+                        )
                         else -> throw IllegalArgumentException("payload too large to send")
                     }
                     output.write(header)

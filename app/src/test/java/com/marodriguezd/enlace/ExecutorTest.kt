@@ -562,9 +562,9 @@ class ExecutorTest {
     @Test
     fun `fetch_batch preflights each file and registers the batch`() {
         val runner = QueueRunner(
-            ShellResult(0, "120 regular file", ""),
+            ShellResult(0, "/storage/emulated/0/a.srt\n120 regular file", ""),
             ShellResult(1, "", "stat: no existe"),
-            ShellResult(0, "4096 directory", ""),
+            ShellResult(0, "/storage/emulated/0/dir\n4096 directory", ""),
         )
         val exec = executor(runner)
         val result = exec.execute(
@@ -582,11 +582,9 @@ class ExecutorTest {
         assertEquals(120L, files.getJSONObject(0).getLong("size"))
         assertFalse(files.getJSONObject(1).getBoolean("ok"))
         assertFalse(files.getJSONObject(2).getBoolean("ok"))
-        // Las stats viajan con la ruta canónica como argv desnudo.
-        assertEquals(
-            listOf("stat", "-c", "%s %F", "/storage/emulated/0/b.srt"),
-            runner.commands[1],
-        )
+        // La ruta viaja como $1 del script de preflight, nunca interpolada.
+        assertEquals("/storage/emulated/0/b.srt", runner.commands[1].last())
+        assertTrue(runner.commands[1][2].contains("realpath"))
         val batch = exec.fetches.get(out.getString("batchId"))
         assertTrue(batch != null)
         assertEquals(3, batch!!.files.size)
@@ -594,7 +592,7 @@ class ExecutorTest {
 
     @Test
     fun `fetch_batch refuses when the total breaks the cap`() {
-        val big = ShellResult(0, "1900000000 regular file", "")
+        val big = ShellResult(0, "/storage/emulated/0/a.bin\n1900000000 regular file", "")
         val runner = QueueRunner(big, big)
         val result = executor(runner).execute(
             order(

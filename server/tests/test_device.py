@@ -864,3 +864,17 @@ def test_fetch_files_harvests_a_batch_with_per_file_verdicts(tmp_path: Path):
         assert not list(tmp_path.glob("*.part"))
 
     run_with_app(app, scenario)
+
+
+def test_fetch_files_refuses_a_second_harvest_on_the_same_session(tmp_path: Path):
+    app = FakeApp()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            device._fetch = {"batchId": "ocupado"}
+            with pytest.raises(DeviceError):
+                await device.fetch_files(
+                    ["/storage/emulated/0/a.srt"], tmp_path
+                )
+
+    run_with_app(app, scenario)

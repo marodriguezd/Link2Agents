@@ -266,15 +266,21 @@ class Executor(
                     path, FetchFiles.nameOf(path), 0, false,
                     "no se pudo leer (stat falló)",
                 )
-                !stat.second -> FetchStore.FileEntry(
-                    path, FetchFiles.nameOf(path), stat.first, false,
+                FetchFiles.validatePath(stat.resolvedPath) == null -> FetchStore.FileEntry(
+                    path, FetchFiles.nameOf(path), stat.size, false,
+                    "la ruta resuelta sale de los raíles: ${stat.resolvedPath}",
+                )
+                !stat.isRegular -> FetchStore.FileEntry(
+                    stat.resolvedPath, FetchFiles.nameOf(stat.resolvedPath), stat.size, false,
                     "no es un fichero regular",
                 )
-                stat.first > FetchFiles.MAX_FILE_BYTES -> FetchStore.FileEntry(
-                    path, FetchFiles.nameOf(path), stat.first, false,
+                stat.size > FetchFiles.MAX_FILE_BYTES -> FetchStore.FileEntry(
+                    stat.resolvedPath, FetchFiles.nameOf(stat.resolvedPath), stat.size, false,
                     "supera el tope por fichero de ${FetchFiles.MAX_FILE_BYTES} bytes",
                 )
-                else -> FetchStore.FileEntry(path, FetchFiles.nameOf(path), stat.first, true)
+                else -> FetchStore.FileEntry(
+                    stat.resolvedPath, FetchFiles.nameOf(stat.resolvedPath), stat.size, true,
+                )
             }
         }
         val total = entries.filter { it.ok }.sumOf { it.size }

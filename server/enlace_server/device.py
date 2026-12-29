@@ -174,10 +174,15 @@ class DeviceSession:
             state = self._fetch
             if state is not None and state.get("current") is not None:
                 current = state["current"]
-                current["fh"].write(raw)
-                current["hasher"].update(raw)
                 current["received"] += len(raw)
                 current["chunks"] += 1
+                if current["received"] > current["size"]:
+                    # Más bytes que el tamaño declarado: el temporal
+                    # no crece sin tope y el fichero fallará al cierre.
+                    current["overflow"] = True
+                else:
+                    current["fh"].write(raw)
+                    current["hasher"].update(raw)
                 await self._ws.send(
                     json.dumps(
                         {
@@ -619,6 +624,8 @@ class DeviceSession:
         los siguientes llevan sufijo `__2`, `__3`... Un fichero ya
         presente en `dest_dir` con ese nombre se sobrescribe.
         """
+        if self._fetch is not None:
+            raise DeviceError("ya hay una cosecha en curso en esta sesión")
         result = await self.order_checked(
             "fetch_batch", {"paths": json.dumps(list(paths))}
         )
@@ -656,7 +663,8 @@ class DeviceSession:
                     "local": None,
                 }
                 return
-            name = str(frame.get("name") or f"fichero-{index}")
+            # El nombre viene del teléfono: solo su base, nunca una ruta.
+            name = Path(str(frame.get("name") or "")).name or f"fichero-{index}"
             tmp = dest / f".fetch-{batch_id}-{index}.part"
             state["current"] = {
                 "index": index,
@@ -682,6 +690,13 @@ class DeviceSession:
                 state["results"][index] = {
                     "ok": False,
                     "detail": str(frame.get("detail") or "falló en el teléfono"),
+                    "local": None,
+                }
+            elif current.get("overflow"):
+                current["tmp"].unlink(missing_ok=True)
+                state["results"][index] = {
+                    "ok": False,
+                    "detail": "recibidos más bytes que el tamaño declarado",
                     "local": None,
                 }
             elif current["received"] != current["size"]:

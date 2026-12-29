@@ -53,9 +53,21 @@ class FetchFilesTest {
     }
 
     @Test
-    fun `stat parses size and regularity`() {
-        assertEquals(1234L to true, FetchFiles.parseStat("1234 regular file\n"))
-        assertEquals(4096L to false, FetchFiles.parseStat("4096 directory"))
+    fun `stat parses the resolved path size and regularity`() {
+        assertEquals(
+            FetchFiles.StatResult("/storage/emulated/0/a.srt", 1234L, true),
+            FetchFiles.parseStat("/storage/emulated/0/a.srt\n1234 regular file\n"),
+        )
+        assertEquals(
+            FetchFiles.StatResult("/storage/emulated/0/dir", 4096L, false),
+            FetchFiles.parseStat("/storage/emulated/0/dir\n4096 directory"),
+        )
+        // El stat de GNU llama al fichero de 0 bytes «regular empty file».
+        assertEquals(
+            FetchFiles.StatResult("/storage/emulated/0/vacio", 0L, true),
+            FetchFiles.parseStat("/storage/emulated/0/vacio\n0 regular empty file"),
+        )
+        assertNull(FetchFiles.parseStat("SIN_RUTA"))
         assertNull(FetchFiles.parseStat("stat: no existe"))
         assertNull(FetchFiles.parseStat(""))
     }

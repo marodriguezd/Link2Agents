@@ -78,15 +78,28 @@ object FetchFiles {
     /** The file's display name: its last path segment. */
     fun nameOf(path: String): String = path.substringAfterLast('/')
 
+    /** One file's preflight stat: resolved path, size, regularity. */
+    data class StatResult(val resolvedPath: String, val size: Long, val isRegular: Boolean)
+
     /**
-     * Parses `stat -c "%s %F"` output ("1234 regular file").
-     * Returns (sizeBytes, isRegularFile), or null when the output
-     * is not a successful stat (missing file, error text).
+     * Parses the fetchStat output: line 1 is the resolved path
+     * (or SIN_RUTA when realpath failed), line 2 the stat of the
+     * resolved path ("1234 regular file"). Null when the output
+     * is not a successful stat (missing file, error text). A
+     * zero-byte file reads "regular empty file" in GNU stat —
+     * both wordings count as regular (fresh critic, PR #37, M-2);
+     * what the A059's toybox prints is verified on device.
      */
-    fun parseStat(stdout: String): Pair<Long, Boolean>? {
-        val line = stdout.trim().lineSequence().firstOrNull() ?: return null
-        val size = line.substringBefore(' ').toLongOrNull() ?: return null
+    fun parseStat(stdout: String): StatResult? {
+        val lines = stdout.trim().lines()
+        if (lines.size < 2) return null
+        val resolved = lines[0].trim()
+        if (resolved.isEmpty() || resolved == "SIN_RUTA") return null
+        val statLine = lines[1].trim()
+        val size = statLine.substringBefore(' ').toLongOrNull() ?: return null
         if (size < 0) return null
-        return size to line.contains("regular file")
+        val isRegular = statLine.contains("regular file") ||
+            statLine.contains("regular empty file")
+        return StatResult(resolved, size, isRegular)
     }
 }
