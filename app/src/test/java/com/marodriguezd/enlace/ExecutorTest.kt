@@ -56,22 +56,23 @@ class ExecutorTest {
         runner: ShellRunner,
         shizuku: Boolean = true,
         historyFile: File = File(tmp.root, "history.jsonl"),
-        apkStager: (String) -> String? = { null },
+        fileStager: (String) -> String? = { null },
         screenSize: Pair<Int, Int>? = null,
+        allowedDirs: List<String> = listOf("/cache/enlace", "/data/local/tmp/enlace"),
     ): Executor = Executor(
         runner = runner,
         history = OperationHistory(historyFile),
         shizukuReady = { shizuku },
         launchComponentResolver = { pkg -> "$pkg/.MainActivity" },
-        installAllowedDirs = { listOf("/cache/enlace", "/data/local/tmp/enlace") },
-        apkStager = apkStager,
+        installAllowedDirs = { allowedDirs },
+        fileStager = fileStager,
         screenSize = { screenSize },
     )
 
     @Test
     fun `install from the private inbox is staged to data local tmp first`() {
         val runner = FakeRunner()
-        val exec = executor(runner, apkStager = { "/data/local/tmp/enlace/aura.apk" })
+        val exec = executor(runner, fileStager = { "/data/local/tmp/enlace/aura.apk" })
         val result = exec.execute(
             order(Executor.OP_INSTALL_FROM_PATH, "path" to "/cache/enlace/aura.apk"),
             "AgentVM",
@@ -98,12 +99,233 @@ class ExecutorTest {
     @Test
     fun `install from data local tmp needs no staging`() {
         val runner = FakeRunner()
-        val exec = executor(runner, apkStager = { error("no debe llamarse") })
+        val exec = executor(runner, fileStager = { error("no debe llamarse") })
         val result = exec.execute(
             order(Executor.OP_INSTALL_FROM_PATH, "path" to "/data/local/tmp/enlace/aura.apk"),
             "AgentVM",
         )
         assertTrue(result.ok)
+    }
+
+    // -- push_batch ------------------------------------------------------
+
+    private fun trayFile(name: String, content: ByteArray): File {
+        val file = File(tmp.root, name)
+        file.writeBytes(content)
+        return file
+    }
+
+    private fun verifiedAnswer(file: File): ShellResult {
+        val sha = java.io.FileInputStream(file).use {
+            com.marodriguezd.enlace.executor.PushFiles.sha256Hex(it)
+        }
+        return ShellResult(0, "$sha  destino\n${file.length()}", "")
+    }
+
+    private fun pushExec(runner: ShellRunner): Executor = executor(
+        runner,
+        fileStager = { it },
+        allowedDirs = listOf(tmp.root.absolutePath),
+    )
+
+    @Test
+    fun `push batch delivers several files and deletes the tray sources`() {
+        val a = trayFile("a.bin", "contenido a".toByteArray())
+        val b = trayFile("b.bin", "contenido b, otro".toByteArray())
+        val runner = QueueRunner(verifiedAnswer(a), verifiedAnswer(b))
+        val manifest = "[" +
+            "{\"path\":\"${a.absolutePath}\",\"dest\":\"downloads\"}," +
+            "{\"path\":\"${b.absolutePath}\",\"dest\":\"external\"," +
+            "\"package\":\"com.marodriguezd.auratranscribe\",\"subdir\":\"packs\"}" +
+            "]"
+        val result = pushExec(runner).execute(
+            order(Executor.OP_PUSH_BATCH, "files" to manifest), "AgentVM",
+        )
+        assertTrue(result.detail, result.ok)
+        assertTrue(result.detail.contains("2/2"))
+        val files = org.json.JSONObject(result.output).getJSONArray("files")
+        assertEquals(2, files.length())
+        assertTrue(files.getJSONObject(0).getBoolean("ok"))
+        assertTrue(files.getJSONObject(1).getBoolean("ok"))
+        assertEquals(
+            "/storage/emulated/0/Android/data/com.marodriguezd.auratranscribe/files/packs/b.bin",
+            files.getJSONObject(1).getString("dest"),
+        )
+        // Move semantics: a verified delivery deletes the tray source.
+        assertFalse(a.exists())
+        assertFalse(b.exists())
+    }
+
+    @Test
+    fun `push batch reports a failure inside the batch and keeps its source`() {
+        val good = trayFile("good.bin", "bien".toByteArray())
+        val blocked = trayFile("blocked.bin", "ya estaba".toByteArray())
+        val runner = QueueRunner(verifiedAnswer(good), ShellResult(0, "DEST_EXISTE", ""))
+        val manifest = "[" +
+            "{\"path\":\"${good.absolutePath}\",\"dest\":\"downloads\"}," +
+            "{\"path\":\"${blocked.absolutePath}\",\"dest\":\"downloads\"}" +
+            "]"
+        val result = pushExec(runner).execute(
+            order(Executor.OP_PUSH_BATCH, "files" to manifest), "AgentVM",
+        )
+        assertTrue(result.ok)
+        assertTrue(result.detail.contains("1/2"))
+        val files = org.json.JSONObject(result.output).getJSONArray("files")
+        assertTrue(files.getJSONObject(0).getBoolean("ok"))
+        val failed = files.getJSONObject(1)
+        assertFalse(failed.getBoolean("ok"))
+        assertTrue(failed.getString("detail").contains("ya existe"))
+        assertFalse(good.exists())
+        assertTrue(blocked.exists())
+    }
+
+    @Test
+    fun `push batch marks a missing tray file and still delivers the rest`() {
+        val present = trayFile("present.bin", "aquí".toByteArray())
+        val runner = QueueRunner(verifiedAnswer(present))
+        val manifest = "[" +
+            "{\"path\":\"${tmp.root.absolutePath}/fantasma.bin\",\"dest\":\"downloads\"}," +
+            "{\"path\":\"${present.absolutePath}\",\"dest\":\"downloads\"}" +
+            "]"
+        val result = pushExec(runner).execute(
+            order(Executor.OP_PUSH_BATCH, "files" to manifest), "AgentVM",
+        )
+        assertTrue(result.ok)
+        val files = org.json.JSONObject(result.output).getJSONArray("files")
+        assertFalse(files.getJSONObject(0).getBoolean("ok"))
+        assertTrue(
+            files.getJSONObject(0).getString("detail").contains("no está en la bandeja"),
+        )
+        assertTrue(files.getJSONObject(1).getBoolean("ok"))
+    }
+
+    @Test
+    fun `push batch rejects a destination hash that does not match`() {
+        val file = trayFile("m.bin", "íntegro".toByteArray())
+        val wrong = ShellResult(0, "${"0".repeat(64)}  destino\n${file.length()}", "")
+        // Delivery answer + the removal of the unverified copy.
+        val runner = QueueRunner(wrong, ShellResult(0, "", ""))
+        val manifest = "[{\"path\":\"${file.absolutePath}\",\"dest\":\"downloads\"}]"
+        val result = pushExec(runner).execute(
+            order(Executor.OP_PUSH_BATCH, "files" to manifest), "AgentVM",
+        )
+        assertTrue(result.ok)
+        val verdict = org.json.JSONObject(result.output).getJSONArray("files").getJSONObject(0)
+        assertFalse(verdict.getBoolean("ok"))
+        assertTrue(verdict.getString("detail").contains("no coincide"))
+        assertTrue(file.exists())
+        // The bad destination copy was ordered removed.
+        assertEquals(listOf("rm", "-f", "/storage/emulated/0/Download/m.bin"), runner.commands[1])
+    }
+
+    @Test
+    fun `push batch delivers into a private files dir through run-as`() {
+        val file = trayFile("pack.bin", "pack de modelos".toByteArray())
+        val runner = QueueRunner(verifiedAnswer(file))
+        val manifest = "[{\"path\":\"${file.absolutePath}\",\"dest\":\"files_dir\"," +
+            "\"package\":\"com.marodriguezd.auratranscribe\",\"subdir\":\"packs\"}]"
+        val result = pushExec(runner).execute(
+            order(Executor.OP_PUSH_BATCH, "files" to manifest), "AgentVM",
+        )
+        assertTrue(result.detail, result.ok)
+        val verdict = org.json.JSONObject(result.output).getJSONArray("files").getJSONObject(0)
+        assertTrue(verdict.getBoolean("ok"))
+        assertEquals(
+            "/data/data/com.marodriguezd.auratranscribe/files/packs/pack.bin",
+            verdict.getString("dest"),
+        )
+        // The delivery went through the run-as script, package as $1.
+        val argv = runner.commands.single()
+        assertTrue(argv[2].contains("run-as"))
+        assertEquals("com.marodriguezd.auratranscribe", argv[4])
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun `push batch reports a files dir the shell cannot enter`() {
+        val file = trayFile("pack.bin", "pack".toByteArray())
+        val runner = QueueRunner(ShellResult(0, "NO_DEBUGGABLE", ""))
+        val manifest = "[{\"path\":\"${file.absolutePath}\",\"dest\":\"files_dir\"," +
+            "\"package\":\"com.marodriguezd.auratranscribe\"}]"
+        val result = pushExec(runner).execute(
+            order(Executor.OP_PUSH_BATCH, "files" to manifest), "AgentVM",
+        )
+        assertTrue(result.ok)
+        val verdict = org.json.JSONObject(result.output).getJSONArray("files").getJSONObject(0)
+        assertFalse(verdict.getBoolean("ok"))
+        assertTrue(verdict.getString("detail").contains("run-as"))
+        assertTrue(file.exists())
+    }
+
+    @Test
+    fun `push batch removes a failed copy so nothing partial stays behind`() {
+        val file = trayFile("big.bin", "a medias".toByteArray())
+        // The copy script reports failure; the removal follows.
+        val runner = QueueRunner(
+            ShellResult(0, "FALLO_COPIA", ""),
+            ShellResult(0, "", ""),
+        )
+        val manifest = "[{\"path\":\"${file.absolutePath}\",\"dest\":\"downloads\"}]"
+        val result = pushExec(runner).execute(
+            order(Executor.OP_PUSH_BATCH, "files" to manifest), "AgentVM",
+        )
+        assertTrue(result.ok)
+        val verdict = org.json.JSONObject(result.output).getJSONArray("files").getJSONObject(0)
+        assertFalse(verdict.getBoolean("ok"))
+        assertTrue(file.exists())
+        assertEquals(
+            listOf("rm", "-f", "/storage/emulated/0/Download/big.bin"),
+            runner.commands[1],
+        )
+    }
+
+    @Test
+    fun `push batch rails reject bad manifests whole`() {
+        val runner = FakeRunner()
+        val exec = pushExec(runner)
+        // files_dir without a package.
+        var result = exec.execute(
+            order(
+                Executor.OP_PUSH_BATCH,
+                "files" to "[{\"path\":\"${tmp.root.absolutePath}/x.bin\",\"dest\":\"files_dir\"}]",
+            ),
+            "AgentVM",
+        )
+        assertFalse(result.ok)
+        assertTrue(result.detail.contains("exige package"))
+        // Enlace never delivers into itself.
+        result = exec.execute(
+            order(
+                Executor.OP_PUSH_BATCH,
+                "files" to "[{\"path\":\"${tmp.root.absolutePath}/x.bin\",\"dest\":\"external\"," +
+                    "\"package\":\"com.marodriguezd.enlace\"}]",
+            ),
+            "AgentVM",
+        )
+        assertFalse(result.ok)
+        assertTrue(result.detail.contains("a sí mismo"))
+        // A path outside the tray.
+        result = exec.execute(
+            order(
+                Executor.OP_PUSH_BATCH,
+                "files" to "[{\"path\":\"/etc/passwd\",\"dest\":\"downloads\"}]",
+            ),
+            "AgentVM",
+        )
+        assertFalse(result.ok)
+        assertTrue(result.detail.contains("fuera de la bandeja"))
+        // downloads takes no package.
+        result = exec.execute(
+            order(
+                Executor.OP_PUSH_BATCH,
+                "files" to "[{\"path\":\"${tmp.root.absolutePath}/x.bin\",\"dest\":\"downloads\"," +
+                    "\"package\":\"com.marodriguezd.auratranscribe\"}]",
+            ),
+            "AgentVM",
+        )
+        assertFalse(result.ok)
+        assertTrue(result.detail.contains("no lleva package"))
+        assertTrue(runner.commands.isEmpty())
     }
 
     private fun order(op: String, vararg args: Pair<String, String>) =

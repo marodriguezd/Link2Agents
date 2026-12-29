@@ -17,13 +17,14 @@ class Executor(
     private val installAllowedDirs: () -> List<String>,
     private val screenGateway: ScreenGateway = UnavailableScreenGateway,
     /**
-     * Stages an APK from an allowed private path into the shell's
-     * install area (/data/local/tmp/enlace) and returns the staged
+     * Stages a file from an allowed private path into the shell's
+     * staging area (/data/local/tmp/enlace) and returns the staged
      * path; null when staging is unavailable or fails. Injected: the
      * real one rides the Shizuku user service (device finding,
      * 22 dic 2026: `pm install` cannot read app-private storage).
+     * Installs stage APKs through it; push_batch stages any file.
      */
-    private val apkStager: (String) -> String? = { null },
+    private val fileStager: (String) -> String? = { null },
     val downloads: DownloadStore = DownloadStore(),
     val fetches: FetchStore = FetchStore(),
     /**
@@ -138,6 +139,7 @@ class Executor(
             OP_TOMBSTONE -> checkTombstone(order)
             OP_MEMINFO -> checkMeminfo(order)
             OP_FETCH_BATCH -> checkFetchBatch(order)
+            OP_PUSH_BATCH -> checkPushBatch(order)
             OP_TAP_INPUT -> checkInputTap(order)
             OP_SWIPE_INPUT -> checkInputSwipe(order)
             OP_INPUT_SEQUENCE -> checkInputSequence(order)
@@ -317,6 +319,209 @@ class Executor(
         )
     }
 
+    private fun checkPushBatch(order: Order): String? {
+        val parsed = PushFiles.parseManifest(order.args["files"].orEmpty())
+        if (parsed is PushFiles.Parsed.Error) return "push_batch: ${parsed.detail}"
+        val items = (parsed as PushFiles.Parsed.Ok).items
+        val allowed = installAllowedDirs()
+        for (item in items) {
+            val underAllowedDir = allowed.any { dir ->
+                item.path.startsWith(dir.trimEnd('/') + "/")
+            }
+            if (!underAllowedDir || item.path.split('/').contains("..")) {
+                return "push_batch: ruta fuera de la bandeja de subidas: ${item.path} " +
+                    "(permitido: ${allowed.joinToString()})"
+            }
+            if (item.dest != PushFiles.DEST_DOWNLOADS) {
+                val pkg = item.pkg
+                    ?: return "push_batch: el destino ${item.dest} exige package (${item.name})"
+                if (pkg == OWN_PACKAGE) {
+                    return "push_batch: Link2Agents no se entrega ficheros a sí mismo por el canal"
+                }
+                if (!isFleetPackage(pkg)) {
+                    return "push_batch: solo paquetes de la flota ($pkg)"
+                }
+            } else if (item.pkg != null) {
+                return "push_batch: el destino downloads no lleva package (${item.name})"
+            }
+        }
+        return null
+    }
+
+    /**
+     * push_batch: the delivery, as a batch. Each file was uploaded
+     * first through the upload channel (its SHA-256 already
+     * verified in streaming when it landed in the tray); here it
+     * is staged into shell territory, copied to its destination
+     * and verified THERE (size + SHA-256) before it counts as
+     * delivered. A verified delivery deletes the tray source
+     * (move semantics); a failed one keeps it for a retry and
+     * removes a destination copy that failed verification. One
+     * file's failure never fails the batch — the verdicts travel
+     * per file in the result; the op itself fails only on rail
+     * violations (check) or when the totals break the caps.
+     */
+    private fun pushBatch(order: Order): OrderResult {
+        checkPushBatch(order)?.let { return OrderResult(order.id, false, it) }
+        val items = (PushFiles.parseManifest(order.args["files"].orEmpty()) as PushFiles.Parsed.Ok).items
+
+        // Index-aligned verdicts and source sizes (null = not yet set).
+        val verdicts = arrayOfNulls<org.json.JSONObject>(items.size)
+        val sizes = LongArray(items.size)
+        fun verdict(index: Int, ok: Boolean, detail: String, sha: String = "") {
+            val item = items[index]
+            verdicts[index] = org.json.JSONObject()
+                .put("path", item.path)
+                .put("name", item.name)
+                .put("dest", PushFiles.destDisplay(item))
+                .put("size", sizes[index])
+                .put("sha256", sha)
+                .put("ok", ok)
+                .put("detail", detail)
+        }
+
+        // Preflight: existence and sizes before anything moves, so
+        // the total cap judges the whole batch before it starts.
+        val ready = ArrayList<Int>()
+        items.forEachIndexed { index, item ->
+            val file = java.io.File(item.path)
+            when {
+                !file.isFile -> verdict(index, false, "no está en la bandeja de subidas")
+                file.length() > PushFiles.MAX_FILE_BYTES -> {
+                    sizes[index] = file.length()
+                    verdict(index, false, "supera el tope por fichero de ${PushFiles.MAX_FILE_BYTES} bytes")
+                }
+                else -> {
+                    sizes[index] = file.length()
+                    ready.add(index)
+                }
+            }
+        }
+        val total = ready.sumOf { sizes[it] }
+        if (total > PushFiles.MAX_TOTAL_BYTES) {
+            return OrderResult(
+                order.id, false,
+                "push_batch: el total ($total bytes) supera el tope de " +
+                    "${PushFiles.MAX_TOTAL_BYTES}; divide el lote",
+            )
+        }
+
+        var delivered = 0
+        for (index in ready) {
+            val item = items[index]
+            val file = java.io.File(item.path)
+            // A duplicated manifest entry delivers its file on the
+            // first pass and deletes the source: the second entry
+            // finds the tray empty and says so, not a staging error.
+            if (!file.isFile) {
+                verdict(index, false, "el origen ya no está en la bandeja (¿entrada duplicada en el lote?)")
+                continue
+            }
+            val size = sizes[index]
+            val sha = runCatching {
+                file.inputStream().use { PushFiles.sha256Hex(it) }
+            }.getOrNull()
+            if (sha == null) {
+                verdict(index, false, "no se pudo leer el origen en la bandeja")
+                continue
+            }
+            val staged = if (item.path.startsWith(PushFiles.STAGING_ROOT + "/")) {
+                item.path
+            } else {
+                fileStager(item.path)
+            }
+            if (staged == null) {
+                verdict(index, false, "no se pudo preparar el fichero (staging falló)")
+                continue
+            }
+            fun unstaged() {
+                if (staged != item.path) runner.run(Commands.removeFile(staged))
+            }
+            // Removes the destination copy: a copy that did not
+            // verify — or never got the chance to — never stays
+            // behind looking delivered (fresh critic, PR #39, M-1).
+            fun removeDest() {
+                if (item.dest == PushFiles.DEST_FILES_DIR) {
+                    runner.run(
+                        Commands.removeFilesDirFile(
+                            item.pkg!!,
+                            PushFiles.filesDirRelDir(item) + "/" + item.name,
+                        ),
+                    )
+                } else {
+                    runner.run(Commands.removeFile(PushFiles.destDisplay(item)))
+                }
+            }
+            val argv = when (item.dest) {
+                PushFiles.DEST_FILES_DIR -> Commands.deliverFilesDir(
+                    item.pkg!!, PushFiles.filesDirRelDir(item), item.name, staged, item.overwrite,
+                )
+                else -> Commands.deliverShared(
+                    staged, PushFiles.sharedDestDir(item), item.name, item.overwrite,
+                )
+            }
+            val result = runner.run(argv, DELIVER_TIMEOUT_MS)
+            val outcome = if (result.ok) {
+                PushFiles.parseDeliverOutput(result.stdout)
+            } else {
+                PushFiles.DeliverOutcome.Failed(
+                    "el comando de entrega falló (código ${result.exitCode})",
+                )
+            }
+            when (outcome) {
+                is PushFiles.DeliverOutcome.Verified -> {
+                    if (outcome.sha256 == sha && outcome.size == size) {
+                        unstaged()
+                        file.delete()
+                        delivered++
+                        verdict(index, true, "entregado y verificado en destino", sha)
+                    } else {
+                        // A copy that does not verify is removed;
+                        // the tray source stays for a retry.
+                        removeDest()
+                        unstaged()
+                        verdict(index, false, "la verificación en destino no coincide (tamaño o SHA-256)")
+                    }
+                }
+                PushFiles.DeliverOutcome.DestExists -> {
+                    unstaged()
+                    verdict(index, false, "ya existe en destino y overwrite es false")
+                }
+                PushFiles.DeliverOutcome.DestSymlink -> {
+                    // Pre-existing state at the destination, like
+                    // DestExists: the link is not ours to remove.
+                    unstaged()
+                    verdict(index, false, "el destino es un enlace simbólico; no se escribe a través de enlaces")
+                }
+                PushFiles.DeliverOutcome.NotDebuggable -> {
+                    unstaged()
+                    verdict(
+                        index, false,
+                        "run-as no puede entrar en el paquete (¿no es debuggable o no está instalado?)",
+                    )
+                }
+                is PushFiles.DeliverOutcome.Failed -> {
+                    // The copy may be partial (failed cp/tee, a
+                    // timeout): it is removed like an unverified
+                    // one; the tray source stays for a retry.
+                    removeDest()
+                    unstaged()
+                    verdict(index, false, outcome.detail)
+                }
+            }
+        }
+
+        val filesJson = org.json.JSONArray().apply {
+            verdicts.forEach { put(it) }
+        }
+        val output = org.json.JSONObject().put("files", filesJson).toString()
+        return OrderResult(
+            order.id, true,
+            "push_batch: $delivered/${items.size} ficheros entregados y verificados ($total bytes)",
+            output,
+        )
+    }
+
     /**
      * One input-injection coordinate: the catalog's outer cap
      * ([coordinate]) and, when the device reports its real screen
@@ -414,6 +619,7 @@ class Executor(
             OP_TOMBSTONE -> tombstone(order)
             OP_MEMINFO -> meminfo(order)
             OP_FETCH_BATCH -> fetchBatch(order)
+            OP_PUSH_BATCH -> pushBatch(order)
             OP_TAP_INPUT -> tapInput(order)
             OP_SWIPE_INPUT -> swipeInput(order)
             OP_INPUT_SEQUENCE -> inputSequence(order)
@@ -557,7 +763,7 @@ class Executor(
         val effective = if (path.startsWith("/data/local/tmp/")) {
             path
         } else {
-            apkStager(path) ?: return OrderResult(
+            fileStager(path) ?: return OrderResult(
                 order.id,
                 false,
                 "no se pudo preparar el APK para instalar (staging a /data/local/tmp falló): $path",
@@ -833,6 +1039,7 @@ class Executor(
         const val OP_TOMBSTONE = "tombstone"
         const val OP_MEMINFO = "meminfo"
         const val OP_FETCH_BATCH = "fetch_batch"
+        const val OP_PUSH_BATCH = "push_batch"
         const val OP_TAP_INPUT = "tap_input"
         const val OP_SWIPE_INPUT = "swipe_input"
         const val OP_INPUT_SEQUENCE = "input_sequence"
@@ -851,9 +1058,13 @@ class Executor(
         val KNOWN_OPS = setOf(
             OP_LAUNCH_APP, OP_GRANT_PERMISSION, OP_REVOKE_PERMISSION,
             OP_UNINSTALL, OP_FORCE_STOP, OP_INSTALL_FROM_PATH, OP_SHELL,
-            OP_LOGCAT, OP_TOMBSTONE, OP_MEMINFO, OP_FETCH_BATCH, OP_TAP_INPUT, OP_SWIPE_INPUT,
+            OP_LOGCAT, OP_TOMBSTONE, OP_MEMINFO, OP_FETCH_BATCH, OP_PUSH_BATCH, OP_TAP_INPUT, OP_SWIPE_INPUT,
             OP_INPUT_SEQUENCE,
         ) + SCREEN_OPS
+
+        /** A delivery copies with shell identity on-device: fast,
+         *  but a 2 GiB copy is not a 60 s affair on every storage. */
+        const val DELIVER_TIMEOUT_MS = 600_000L
 
         const val MAX_COORDINATE = 20_000
         const val MAX_TYPE_CHARS = 500

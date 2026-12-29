@@ -305,6 +305,18 @@
    "note": "Cosecha de muchos ficheros en una sola operación (29 dic 2026): paths es un array JSON de rutas absolutas (1..200) bajo el almacenamiento compartido (/storage/emulated/0/, /sdcard/ se normaliza) o la zona de paso del canal (/data/local/tmp/enlace/); sin '..'. La op hace preflight (stat por fichero, veredicto por fichero en el resultado, topes 2 GiB por fichero y en total) y registra el batch; el cliente lo recoge con fetch_start y la app lo transmite: por fichero, trama fetch_file, chunks binarios de 256 KiB con ventana de 8 y acuses fetch_ack, y fetch_file_end con el SHA-256 de lo enviado; un fichero fallido se marca y el batch sigue. Cierra con fetch_finish. Lo privado de apps (/data/data) queda fuera: es territorio run-as de la entrega."
   },
   {
+   "name": "push_batch",
+   "gate": "shizuku",
+   "args": {
+    "files": {
+     "type": "string",
+     "required": true
+    }
+   },
+   "result": "text",
+   "note": "Entrega de muchos ficheros en una sola operación (29 dic 2026): files es un array JSON de objetos {path, dest, package?, subdir?, overwrite?} (1..200). path es la ruta en la bandeja de subidas de un fichero ya subido por el canal de subida (cuyo SHA-256 ya se verificó en streaming al aterrizar); un lote de uno ES la entrega genérica — no hay otra ruta de envío. dest: downloads (Download del almacenamiento compartido), external (Android/data/<pkg>/files, paquete de la flota) o files_dir (el filesDir privado vía run-as, solo builds debuggables; si no, rechazo honesto por fichero). subdir relativo estricto, sin '..'; overwrite (true/false, por defecto false) manda sobre el fichero que ya exista en destino. La app prepara cada fichero en la zona de paso, lo copia con identidad shell y verifica tamaño + SHA-256 EN DESTINO antes de darlo por entregado; la entrega verificada borra el origen de la bandeja (semántica de mover) y la copia que no verifica se retira conservando el origen. Un fichero fallido no tumba el lote: cada fichero lleva su veredicto en el resultado. Topes: 2 GiB por fichero y en total."
+  },
+  {
    "args": {
     "x": {
      "max": 20000,
