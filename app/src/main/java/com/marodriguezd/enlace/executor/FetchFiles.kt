@@ -1,5 +1,6 @@
 package com.marodriguezd.enlace.executor
 
+import android.annotation.SuppressLint
 import org.json.JSONArray
 
 /**
@@ -22,7 +23,14 @@ import org.json.JSONArray
  *   run-as territory (the delivery side's files_dir case).
  * - Per-file and total size caps are enforced after the stat
  *   preflight, in the Executor.
+ *
+ * The SdCardPath suppression: the "/sdcard" literals here are
+ * validation rails over path STRINGS the client sends (the alias
+ * is normalized to the canonical root before anything is read);
+ * no file is ever opened through them — the read itself goes
+ * through the shell service on the validated canonical path.
  */
+@SuppressLint("SdCardPath")
 object FetchFiles {
 
     const val MAX_FILES = 200

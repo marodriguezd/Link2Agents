@@ -163,8 +163,8 @@ class FetchStreamerTest {
         tracker.cancel()
         thread.join(3_000)
         assertFalse(thread.isAlive)
-        assertFalse(outcome!!.completed)
-        assertTrue(outcome!!.abortDetail.contains("cancelado"))
+        assertFalse(outcome.completed)
+        assertTrue(outcome.abortDetail.contains("cancelado"))
     }
 
     @Test
