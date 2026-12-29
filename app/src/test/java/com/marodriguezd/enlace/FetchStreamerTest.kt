@@ -163,8 +163,9 @@ class FetchStreamerTest {
         tracker.cancel()
         thread.join(3_000)
         assertFalse(thread.isAlive)
-        assertFalse(outcome.completed)
-        assertTrue(outcome.abortDetail.contains("cancelado"))
+        val result = outcome ?: error("el streamer no devolvió resultado")
+        assertFalse(result.completed)
+        assertTrue(result.abortDetail.contains("cancelado"))
     }
 
     @Test
