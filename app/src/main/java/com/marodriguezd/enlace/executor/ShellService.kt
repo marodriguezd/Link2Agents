@@ -70,6 +70,21 @@ class ShellService : IShellService.Stub() {
         }.getOrDefault("")
     }
 
+    override fun readChunk(path: String, offset: Long, length: Int): ByteArray {
+        return runCatching {
+            java.io.RandomAccessFile(path, "r").use { file ->
+                file.seek(offset)
+                val buffer = ByteArray(length)
+                val read = file.read(buffer)
+                when {
+                    read < 0 -> ByteArray(0)
+                    read < length -> buffer.copyOf(read)
+                    else -> buffer
+                }
+            }
+        }.getOrDefault(ByteArray(0))
+    }
+
     override fun destroy() {
         exitProcess(0)
     }

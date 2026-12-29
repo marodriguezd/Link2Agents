@@ -55,6 +55,9 @@ class MiniWsServer(
     interface Connection {
         val remoteAddress: String
         fun send(text: String)
+
+        /** One binary frame (fetch_batch chunks; uploads ride the same opcode inbound). */
+        fun sendBinary(payload: ByteArray)
         fun close(code: Int = 1000, reason: String = "")
     }
 
@@ -270,6 +273,10 @@ class MiniWsServer(
             sendFrame(OP_TEXT, text.toByteArray(Charsets.UTF_8))
         }
 
+        override fun sendBinary(payload: ByteArray) {
+            sendFrame(OP_BINARY, payload)
+        }
+
         fun sendFrame(opcode: Int, payload: ByteArray) {
             synchronized(sendLock) {
                 if (socket.isClosed) return
@@ -281,6 +288,18 @@ class MiniWsServer(
                         payload.size <= 0xFFFF -> byteArrayOf(
                             (0x80 or opcode).toByte(), 126,
                             (payload.size ushr 8).toByte(), payload.size.toByte(),
+                        )
+                        payload.size <= MAX_BINARY_FRAME_BYTES -> byteArrayOf(
+                            // The 127 form: an 8-byte big-endian length,
+                            // the exact mirror of what the reader accepts.
+                            // Missing until fetch_batch (fresh critic,
+                            // PR #37, C-1): sends over 64 KiB threw.
+                            (0x80 or opcode).toByte(), 127,
+                            0, 0, 0, 0,
+                            (payload.size ushr 24).toByte(),
+                            (payload.size ushr 16).toByte(),
+                            (payload.size ushr 8).toByte(),
+                            payload.size.toByte(),
                         )
                         else -> throw IllegalArgumentException("payload too large to send")
                     }

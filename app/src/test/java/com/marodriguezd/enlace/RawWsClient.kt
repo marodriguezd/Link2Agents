@@ -75,7 +75,8 @@ class RawWsClient private constructor(
         var length = (b1 and 0x7F).toLong()
         if (length == 126L) length = input.readUnsignedShort().toLong()
         if (length == 127L) length = input.readLong()
-        require(length in 0..1_000_000) { "test client refuses huge frames" }
+        // El tope declarado del servidor (MAX_BINARY_FRAME_BYTES).
+        require(length in 0..(1024 * 1024 + 1024)) { "test client refuses huge frames" }
         val payload = ByteArray(length.toInt())
         input.readFully(payload)
         return RawFrame(opcode, payload)

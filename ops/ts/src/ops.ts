@@ -43,6 +43,7 @@ export type OpName =
   | "logcat"
   | "tombstone"
   | "meminfo"
+  | "fetch_batch"
   | "tap_input"
   | "swipe_input"
   | "input_sequence";
@@ -192,6 +193,16 @@ export function meminfo(args: MeminfoArgs): Command<MeminfoArgs> {
   return { op: "meminfo", args };
 }
 
+export type FetchBatchArgs = {
+  /** JSON array of absolute paths (the op's rails live in the app). */
+  paths: string;
+};
+
+export function fetchBatch(args: FetchBatchArgs): Command<FetchBatchArgs> {
+  assertValidCommand("fetch_batch", args);
+  return { op: "fetch_batch", args };
+}
+
 export function tapInput(args: TapInputArgs): Command<TapInputArgs> {
   assertValidCommand("tap_input", args);
   return { op: "tap_input", args };
@@ -232,6 +243,7 @@ export const BUILDERS = {
   logcat: (args: LogcatArgs) => logcat(args),
   tombstone: (args: TombstoneArgs) => tombstone(args),
   meminfo: (args: MeminfoArgs) => meminfo(args),
+  fetch_batch: (args: FetchBatchArgs) => fetchBatch(args),
   tap_input: (args: TapInputArgs) => tapInput(args),
   swipe_input: (args: SwipeInputArgs) => swipeInput(args),
   input_sequence: (args: InputSequenceArgs) => inputSequence(args),

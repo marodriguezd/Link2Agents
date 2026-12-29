@@ -15,5 +15,14 @@ interface IShellService {
     // Found on device 22 dic 2026: pm refuses app-private and sdcard
     // paths ("Consider using a file under /data/local/tmp/").
     String stageApk(in ParcelFileDescriptor fd, String name) = 2;
+    // Reads up to `length` bytes of the file at `path` (absolute,
+    // already validated by the app side) starting at `offset`,
+    // with shell identity — the read half of the file channel:
+    // shared storage (incl. other apps' Android/data dirs) is
+    // readable by shell but not by the app process. Returns an
+    // empty array at EOF or on any error; the caller knows the
+    // exact size from its preflight stat and treats a short read
+    // as a failure. Added for fetch_batch (29 Dec 2026).
+    byte[] readChunk(String path, long offset, int length) = 3;
     void destroy() = 16777114;
 }

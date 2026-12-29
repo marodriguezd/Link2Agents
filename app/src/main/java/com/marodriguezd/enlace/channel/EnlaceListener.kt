@@ -28,6 +28,7 @@ class EnlaceListener(
     private val onUpload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onUploadBinary: (Session, ByteArray) -> Unit = { _, _ -> },
     private val onDownload: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
+    private val onFetch: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onBatch: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onBatchStatus: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
     private val onSyncHistory: (Session, org.json.JSONObject) -> Unit = { _, _ -> },
@@ -42,6 +43,8 @@ class EnlaceListener(
         @Volatile var lastInboundMs: Long = 0L
 
         fun send(text: String) = conn.send(text)
+
+        fun sendBinary(payload: ByteArray) = conn.sendBinary(payload)
     }
 
     private val sessions = ConcurrentHashMap<MiniWsServer.Connection, Session>()
@@ -150,6 +153,8 @@ class EnlaceListener(
                     frame?.let { onUpload(session, it) }
                 // F2 piece 3: downloads (screenshot images) are pulled.
                 "download_start" -> frame?.let { onDownload(session, it) }
+                // fetch_batch (29 Dec 2026): the many-files pull.
+                "fetch_start", "fetch_ack" -> frame?.let { onFetch(session, it) }
                 // Piel TS (P2): batches, their status, history sync.
                 "batch" -> frame?.let { onBatch(session, it) }
                 "batch_status" -> frame?.let { onBatchStatus(session, it) }

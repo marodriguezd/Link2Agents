@@ -24,6 +24,8 @@ import com.marodriguezd.enlace.config.CounterpartStore
 import com.marodriguezd.enlace.config.EnlaceConfig
 import com.marodriguezd.enlace.config.ShizukuGate
 import com.marodriguezd.enlace.executor.Executor
+import com.marodriguezd.enlace.executor.FetchAckTracker
+import com.marodriguezd.enlace.executor.FetchStreamer
 import com.marodriguezd.enlace.executor.OperationHistory
 import com.marodriguezd.enlace.executor.Order
 import com.marodriguezd.enlace.executor.ShizukuShellRunner
@@ -46,6 +48,10 @@ class EnlaceService : Service() {
 
     private var listener: EnlaceListener? = null
     private var tickExecutor: ScheduledExecutorService? = null
+
+    /** fetch_batch: per-batch client ack state (flow control). */
+    private val fetchAcks = java.util.concurrent.ConcurrentHashMap<String, FetchAckTracker>()
+    private val fetchSessions = java.util.concurrent.ConcurrentHashMap<String, EnlaceListener.Session>()
     private var orderExecutor: ScheduledExecutorService? = null
     private var uploadChunkExecutor: java.util.concurrent.ExecutorService? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -107,6 +113,10 @@ class EnlaceService : Service() {
         // the window only works if acks flow while orders run).
         val uploadChunks = Executors.newSingleThreadExecutor()
         uploadChunkExecutor = uploadChunks
+        // fetch_batch (29 Dec 2026): the pull streaming gets its own
+        // thread too — a healthy harvest takes minutes and must
+        // never queue orders behind it (fresh critic, PR #37, M-1).
+        val fetchStream = Executors.newSingleThreadExecutor()
         // Piel TS (P2): the command ledger over the same history —
         // queue, dedupe, batches and sync all fold over this file.
         val ledger = com.marodriguezd.enlace.executor.CommandLedger(history)
@@ -219,9 +229,29 @@ class EnlaceService : Service() {
             onBridge = { session, frame ->
                 handleBridgeFrame(session, frame, bridgeManager, history)
             },
+            onFetch = { session, frame ->
+                when (frame.optString("type")) {
+                    "fetch_start" -> fetchStream.execute {
+                        runCatching {
+                            streamFetch(session, frame.optString("batchId"), executor.fetches, shellRunner, history)
+                        }.onFailure { EnlaceState.appendLog("fetch_batch falló: ${it.message}") }
+                    }
+                    "fetch_ack" -> {
+                        fetchAcks[frame.optString("batchId")]?.onAck(
+                            frame.optInt("index", -1),
+                            frame.optInt("upto", 0),
+                        )
+                    }
+                }
+            },
             onSessionClosed = { session ->
                 // Bridges die with their session, like half uploads.
                 bridgeManager.closeSession(session)
+                // fetch_batch: a closed session cancels its streams
+                // (fresh critic, PR #37, H-1).
+                fetchSessions.entries.filter { it.value === session }.forEach { (batchId, _) ->
+                    fetchAcks[batchId]?.cancel()
+                }
                 // F5: a dropped session takes its half uploads with it.
                 val orphaned = uploadsBySession.remove(session).orEmpty()
                 orphaned.forEach { uploadManager.abort(it) }
@@ -299,6 +329,7 @@ class EnlaceService : Service() {
             {
                 // F5: uncollected downloads expire with the tick.
                 runCatching { executor.downloads.sweep() }
+                runCatching { executor.fetches.sweep() }
                 runCatching { accessibilityRebinder.tick() }
                 // Idle bridges (no traffic either way) are swept too.
                 runCatching { bridgeManager.sweepIdle(System.currentTimeMillis()) }
@@ -712,6 +743,90 @@ class EnlaceService : Service() {
      * gap is answered with the watermark, only a fatal outcome
      * aborts the upload.
      */
+    /**
+     * fetch_batch wiring (29 Dec 2026): the protocol lives in
+     * FetchStreamer (executor package, unit-tested); here we only
+     * bind it to the session, register its ack tracker for
+     * fetch_ack frames and session-close cancellation, and close
+     * honestly: the fetch_finish carries the streamer's real
+     * outcome (an aborted batch never reads as success), and the
+     * delivery itself lands in the visible history.
+     */
+    private fun streamFetch(
+        session: EnlaceListener.Session,
+        batchId: String,
+        fetches: com.marodriguezd.enlace.executor.FetchStore,
+        shellRunner: ShizukuShellRunner,
+        history: OperationHistory,
+    ) {
+        val batch = fetches.get(batchId)
+        if (batch == null) {
+            session.send(
+                org.json.JSONObject()
+                    .put("type", "fetch_finish")
+                    .put("batchId", batchId)
+                    .put("ok", false)
+                    .put("detail", "batch desconocido o ya recogido")
+                    .toString(),
+            )
+            return
+        }
+        val tracker = FetchAckTracker()
+        fetchAcks[batchId] = tracker
+        fetchSessions[batchId] = session
+        var outcome: FetchStreamer.Outcome? = null
+        try {
+            outcome = FetchStreamer(
+                readChunk = { path, offset, length -> shellRunner.readChunk(path, offset, length) },
+            ).stream(
+                batch,
+                tracker,
+                object : FetchStreamer.Sink {
+                    override fun text(frame: String) = session.send(frame)
+                    override fun binary(payload: ByteArray) = session.sendBinary(payload)
+                },
+            )
+        } finally {
+            fetchAcks.remove(batchId)
+            fetchSessions.remove(batchId)
+            fetches.remove(batchId)
+            val done = outcome
+            val okAll = done != null && done.completed && done.failCount == 0
+            runCatching {
+                session.send(
+                    org.json.JSONObject()
+                        .put("type", "fetch_finish")
+                        .put("batchId", batchId)
+                        .put("ok", okAll)
+                        .put("okCount", done?.okCount ?: 0)
+                        .put("failCount", done?.failCount ?: 0)
+                        .put("detail", done?.abortDetail ?: "error interno en el envío")
+                        .toString(),
+                )
+            }
+            history.record(
+                OperationHistory.Entry(
+                    timestampMs = System.currentTimeMillis(),
+                    counterpart = session.counterpart ?: "sistema",
+                    op = "fetch_batch",
+                    summary = "recogida del batch $batchId",
+                    ok = okAll,
+                    detail = if (done == null) {
+                        "error interno en el envío"
+                    } else {
+                        "${done.okCount} ficheros entregados, ${done.failCount} fallidos" +
+                            if (done.abortDetail.isNotEmpty()) " — ${done.abortDetail}" else ""
+                    },
+                ),
+            )
+            EnlaceState.appendLog(
+                "fetch_batch $batchId a ${session.counterpart}: " +
+                    "${done?.okCount ?: 0} bien, ${done?.failCount ?: 0} mal" +
+                    (done?.abortDetail?.takeIf { it.isNotEmpty() }?.let { " — $it" } ?: ""),
+            )
+        }
+    }
+
     private fun handleUploadBinary(
         session: EnlaceListener.Session,
         payload: ByteArray,
@@ -852,6 +967,7 @@ class EnlaceService : Service() {
         private const val CHANNEL_ID = "enlace_canal"
         private const val NOTIFICATION_ID = 1001
         private const val PRESENCE_SECONDS = 30L
+
         private const val AUTH_TIMEOUT_MS = 30_000L
         private const val WAKE_LOCK_TAG = "Enlace::PasadaWakeLock"
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
