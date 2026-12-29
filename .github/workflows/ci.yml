@@ -50,3 +50,16 @@ jobs:
           name: gauntlet-log
           path: gauntlet.log
           if-no-files-found: ignore
+      # The built APK, published on success only (the gauntlet's
+      # last phase is assembleDebug, so a green run always has
+      # it): CI-first policy (owner, 28-29 Dec 2026) — device
+      # passes install the CI-built APK instead of competing
+      # for a local build slot. The APK is debug-signed by the
+      # runner; device installs re-sign it with the pinned
+      # keystore, as every device build is signed here.
+      - name: APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: enlace-apk-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
