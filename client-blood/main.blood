@@ -1,0 +1,317 @@
+namespace enlace_blood
+
+// Cliente Blood de Enlace (Link2Agents) — el lado VM del canal,
+// migrado desde el cliente Python por orden de Miguel (30 dic
+// 2026) dentro del primer bloque del plan Neon. Este fichero es
+// el núcleo B0: transporte (TCP + CONNECT por el proxy de salida
+// + WebSocket RFC 6455 a mano, el patrón de MiniWsServer),
+// autenticación por token y órdenes del catálogo en modo
+// un-disparo (CLI). La sesión concurrente de larga vida y la
+// reanudación S2/S4 crecen sobre este transporte.
+//
+// Configuración por entorno, el mismo contrato que el cliente
+// Python: ENLACE_DEVICE_HOST (obligatoria), ENLACE_PORT (8787),
+// ENLACE_PROXY (http://usuario:clave@host:puerto; sin él,
+// conexión directa), ENLACE_CLIENT_TOKEN_FILE (defecto:
+// ~/.local/share/enlace-server/client-token).
+// Las credenciales jamás se imprimen.
+
+const B64: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+fn b64_encode(data: [u8]) -> str {
+    let out = ""
+    let n = data.len()
+    let i: u64 = 0
+    while i < n {
+        let b0 = data[i].to_u64()
+        let b1 = if i + 1 < n { data[i + 1].to_u64() } else { 0 }
+        let b2 = if i + 2 < n { data[i + 2].to_u64() } else { 0 }
+        out.push_byte(B64.byte((b0 >> 2) & 63))
+        out.push_byte(B64.byte(((b0 & 3) << 4) | (b1 >> 4)))
+        if i + 1 < n { out.push_byte(B64.byte(((b1 & 15) << 2) | (b2 >> 6))) } else { out.push_byte('=') }
+        if i + 2 < n { out.push_byte(B64.byte(b2 & 63)) } else { out.push_byte('=') }
+        i = i + 3
+    }
+    out
+}
+
+fn parse_ipv4(text: str) -> u32 {
+    let parts = text.split(".")
+    let bits: u64 = 0
+    for p in parts {
+        let n = std.num.parse_u64(p) ?? 0
+        bits = (bits << 8) | n
+    }
+    bits.to_u32()
+}
+
+/// IP de un host que puede ser nombre: si no es una IPv4 literal,
+/// se lee /etc/hosts (en el namespace de la casa el proxy se
+/// apunta ahí a 127.0.0.1, donde escucha el relé socat).
+fn resolve_ipv4(host: str) -> u32 needs { std.sys.Fs } {
+    let literal = parse_ipv4(host)
+    if literal != 0 { return literal }
+    let hosts = std.sys.Fs.read_text("/etc/hosts") ?? ""
+    for line in hosts.lines() {
+        if line.contains(host) {
+            let campos = line.split(" ")
+            for c in campos {
+                let ip = parse_ipv4(c)
+                if ip != 0 { return ip }
+            }
+        }
+    }
+    2130706433 // 127.0.0.1
+}
+
+fn read_exact(fd: std.os.Fd, mut buf: std.bytes.Bytes, total: u64) -> u64 needs { std.sys.Net } {
+    let got: u64 = 0
+    while got < total {
+        let n = try { std.sys.Net.recv_upto(fd, mut buf, total - got)? } catch { _ => 0 }
+        if n == 0 { break }
+        got = got + n
+    }
+    got
+}
+
+fn read_headers(fd: std.os.Fd, mut buf: std.bytes.Bytes) -> str needs { std.sys.Net } {
+    while !(buf.to_str() ?? "").contains("\r\n\r\n") {
+        let n = try { std.sys.Net.recv_upto(fd, mut buf, 4096)? } catch { _ => 0 }
+        if n == 0 { break }
+        if buf.len() > 16384 { break }
+    }
+    buf.to_str() ?? ""
+}
+
+fn send_all(fd: std.os.Fd, text: str) -> bool needs { std.sys.Net } {
+    try { std.sys.Net.send(fd, text)?; true } catch { _ => false }
+}
+
+fn send_bytes_all(fd: std.os.Fd, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let total = frame.len()
+    let sent: u64 = loop (at: u64 = 0) {
+        if at >= total { break at }
+        let n = try { std.sys.Net.send_from(fd, frame, at)? } catch { _ => 0 }
+        if n == 0 { break at }
+        continue(at + n)
+    }
+    sent >= total
+}
+
+/// Trama de cliente enmascarada (RFC 6455 §5.3). `opcode` 1 =
+/// texto, 10 = pong. La clave de máscara rota con un contador:
+/// no necesita azar criptográfico, solo no ser constante.
+fn ws_send(fd: std.os.Fd, opcode: u8, payload: [u8], contador: u64) -> bool needs { std.sys.Net } {
+    let mask: [u8; 4] = [
+        (contador & 255).to_u8(),
+        ((contador >> 8) & 255).to_u8(),
+        0x5A,
+        ((contador >> 16) & 255).to_u8(),
+    ]
+    let frame = std.bytes.Bytes.with_capacity(payload.len() + 14)
+    frame.push_byte(0x80 | opcode)
+    let n = payload.len()
+    if n < 126 {
+        frame.push_byte((0x80 | n).to_u8())
+    } else if n <= 65535 {
+        frame.push_byte(0x80 | 126)
+        frame.push_byte(((n >> 8) & 255).to_u8())
+        frame.push_byte((n & 255).to_u8())
+    } else {
+        frame.push_byte(0x80 | 127)
+        for k in 0..8 { frame.push_byte(((n >> ((7 - k) * 8)) & 255).to_u8()) }
+    }
+    for k in 0..4 { frame.push_byte(mask[k]) }
+    for i in 0..n { frame.push_byte(payload[i] ^ mask[i % 4]) }
+    send_bytes_all(fd, frame)
+}
+
+pub struct Frame {
+    opcode: u64,
+    payload: std.bytes.Bytes,
+}
+
+/// Lee una trama del servidor (sin máscara). Devuelve None si el
+/// canal se cerró o la trama es ilegible.
+fn ws_recv(fd: std.os.Fd) -> Option<Frame> needs { std.sys.Net } {
+    let head = std.bytes.Bytes.with_capacity(2)
+    if read_exact(fd, mut head, 2) < 2 { return .None }
+    let opcode = (head.byte(0) & 15).to_u64()
+    let b1 = head.byte(1).to_u64()
+    let len0: u64 = b1 & 127
+    let len: u64 = if len0 == 126 {
+        let ext = std.bytes.Bytes.with_capacity(2)
+        if read_exact(fd, mut ext, 2) < 2 { return .None }
+        (ext.byte(0).to_u64() << 8) | ext.byte(1).to_u64()
+    } else if len0 == 127 {
+        let ext = std.bytes.Bytes.with_capacity(8)
+        if read_exact(fd, mut ext, 8) < 8 { return .None }
+        let v: u64 = 0
+        for k in 0..8 { v = (v << 8) | ext.byte(k).to_u64() }
+        v
+    } else {
+        len0
+    }
+    let body = std.bytes.Bytes.with_capacity(len)
+    if len > 0 && read_exact(fd, mut body, len) < len { return .None }
+    .Some(Frame { opcode: opcode, payload: body })
+}
+
+pub struct Config {
+    device_host: str,
+    device_port: u64,
+    proxy_host: str,
+    proxy_port: u64,
+    proxy_auth64: str,
+    token: str,
+}
+
+fn load_config() -> Option<Config> needs { std.sys.Env, std.sys.Fs } {
+    let host = std.sys.Env.var("ENLACE_DEVICE_HOST") ?? ""
+    if host.is_empty() { return .None }
+    let port = std.num.parse_u64(std.sys.Env.var("ENLACE_PORT") ?? "8787") ?? 8787
+    let token_file = std.sys.Env.var("ENLACE_CLIENT_TOKEN_FILE") ?? "/home/hatch/.local/share/enlace-server/client-token"
+    let token = (std.sys.Fs.read_text(token_file) ?? "").trim()
+    if token.is_empty() { return .None }
+    let proxy = std.sys.Env.var("ENLACE_PROXY") ?? ""
+    if proxy.is_empty() {
+        return .Some(Config { device_host: host.clone(), device_port: port, proxy_host: "", proxy_port: 0, proxy_auth64: "", token: token.clone() })
+    }
+    let sin_esquema = proxy.replace("http://", "")
+    let arroba = sin_esquema.find("@") ?? 0
+    let cred = sin_esquema[0..arroba]
+    let hostport = sin_esquema[arroba + 1..sin_esquema.len()]
+    let dp = hostport.find(":") ?? 0
+    .Some(Config {
+        device_host: host.clone(),
+        device_port: port,
+        proxy_host: hostport[0..dp].clone(),
+        proxy_port: std.num.parse_u64(hostport[dp + 1..hostport.len()]) ?? 0,
+        proxy_auth64: b64_encode(std.bytes.of_str(cred)),
+        token: token.clone(),
+    })
+}
+
+/// Abre el túnel y el WebSocket contra el teléfono y autentica.
+/// Devuelve el fd listo para órdenes, o None con el motivo ya
+/// contado en stderr.
+fn connect(cfg: Config) -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Fs, std.sys.Stdio } {
+    let via_proxy = !cfg.proxy_host.is_empty()
+    let destino_host = if via_proxy { cfg.proxy_host } else { cfg.device_host }
+    let destino_port = if via_proxy { cfg.proxy_port } else { cfg.device_port }
+    let ip = resolve_ipv4(destino_host)
+    if ip == 0 {
+        std.sys.Stdio.eprintln("enlace-blood: no resuelvo $destino_host")
+        return .None
+    }
+    let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(ip), destino_port.to_u16())
+    let fd = try { std.sys.Net.connect(addr, .None)? } catch { e => {
+        std.sys.Stdio.eprintln("enlace-blood: connect falló: ${e}")
+        return .None
+    } }
+    if via_proxy {
+        let req = "CONNECT ${cfg.device_host}:${cfg.device_port} HTTP/1.1\r\nHost: ${cfg.device_host}:${cfg.device_port}\r\nProxy-Authorization: Basic ${cfg.proxy_auth64}\r\n\r\n"
+        if !send_all(fd, req) {
+            std.sys.Stdio.eprintln("enlace-blood: no pude enviar el CONNECT")
+            std.sys.Net.close_quiet(move fd)
+            return .None
+        }
+        let buf = std.bytes.Bytes.with_capacity(4096)
+        let resp = read_headers(fd, mut buf)
+        if !resp.starts_with("HTTP/1.1 200") {
+            std.sys.Stdio.eprintln("enlace-blood: CONNECT no aceptado")
+            std.sys.Net.close_quiet(move fd)
+            return .None
+        }
+    }
+    let clave = b64_encode(std.bytes.of_str("0123456789abcdef"))
+    let upgrade = "GET /enlace HTTP/1.1\r\nHost: ${cfg.device_host}:${cfg.device_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $clave\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    if !send_all(fd, upgrade) {
+        std.sys.Stdio.eprintln("enlace-blood: no pude enviar el upgrade")
+        std.sys.Net.close_quiet(move fd)
+        return .None
+    }
+    let ubuf = std.bytes.Bytes.with_capacity(4096)
+    let uresp = read_headers(fd, mut ubuf)
+    if !uresp.starts_with("HTTP/1.1 101") {
+        std.sys.Stdio.eprintln("enlace-blood: upgrade WebSocket no aceptado")
+        std.sys.Net.close_quiet(move fd)
+        return .None
+    }
+    let auth = "{\"type\":\"auth\",\"token\":\"${cfg.token}\",\"client\":\"Agent VM\",\"clientVersion\":\"0.1.0\"}"
+    if !ws_send(fd, 1, std.bytes.of_str(auth), 1) {
+        std.sys.Stdio.eprintln("enlace-blood: no pude enviar auth")
+        std.sys.Net.close_quiet(move fd)
+        return .None
+    }
+    .Some(fd)
+}
+
+/// Envía una orden y espera su trama `result` (saltando
+/// presencia y respondiendo pings). Devuelve el JSON del
+/// resultado, o "" si el canal muere antes.
+fn order(fd: std.os.Fd, id: str, op: str, args_json: str, contador: u64) -> str needs { std.sys.Net } {
+    let orden = "{\"type\":\"order\",\"id\":\"$id\",\"cmd\":\"$id\",\"op\":\"$op\",\"args\":$args_json}"
+    if !ws_send(fd, 1, std.bytes.of_str(orden), contador) { return "" }
+    // La trama de resultado se reconoce por el id (único por
+    // orden); los separadores JSON varían entre emisores.
+    let busca = id
+    let vueltas: u64 = 0
+    while vueltas < 200 {
+        let f = ws_recv(fd) ?? return ""
+        if f.opcode == 9 {
+            // Ping del servidor: pong con el mismo payload.
+            let _ = ws_send(fd, 10, f.payload.view_of(), contador + 1000 + vueltas)
+        } else if f.opcode == 1 {
+            let texto = f.payload.to_str() ?? ""
+            if texto.contains("\"result\"") && texto.contains(busca) {
+                return texto
+            }
+        } else if f.opcode == 8 {
+            return ""
+        }
+        vueltas = vueltas + 1
+    }
+    ""
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.sys.Host } {
+        try { run()? } catch { _ => 1 }
+    }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Fs } fails { std.sys.IoError } {
+    let args = std.os.args()
+    // args[0] es el primer argumento real (la CLI de Blood no
+    // incluye el nombre del programa en os.args()).
+    let comando = if args.len() > 0 { args[0] } else { "" }
+    let cfg = load_config() ?? {
+        std.sys.Stdio.eprintln("enlace-blood: falta configuración (ENLACE_DEVICE_HOST / token)")
+        return 1
+    }
+    let fd = connect(cfg) ?? return 1
+    defer std.sys.Net.close_quiet(move fd)
+    if comando == "ping" {
+        let r = order(fd, "blood-ping-1", "ping", "{}", 7)
+        if r.is_empty() {
+            std.sys.Stdio.eprintln("enlace-blood: sin resultado para ping")
+            return 1
+        }
+        std.sys.Stdio.write_out("$r\n")?
+        0
+    } else if comando == "order" && args.len() >= 2 {
+        let op = args[1]
+        let args_json = if args.len() >= 3 { args[2] } else { "{}" }
+        let r = order(fd, "blood-orden-1", op, args_json, 11)
+        if r.is_empty() {
+            std.sys.Stdio.eprintln("enlace-blood: sin resultado para $op")
+            return 1
+        }
+        std.sys.Stdio.write_out("$r\n")?
+        0
+    } else {
+        std.sys.Stdio.eprintln("uso: enlace-blood ping | enlace-blood order <op> [args-json]")
+        1
+    }
+}
