@@ -129,7 +129,17 @@ class AgentClient:
 
     async def _session(self) -> None:
         log.info("marcando a %s", self.config.uri)
-        async with connect(self.config.uri, proxy=self.config.proxy) as ws:
+        # Sesión de presencia (S1): sin tráfico pesado, el
+        # keepalive de la librería sí es seguro aquí — pero con los
+        # valores explícitos, no los heredados por defecto.
+        async with connect(
+            self.config.uri,
+            proxy=self.config.proxy,
+            ping_interval=25,
+            ping_timeout=20,
+            close_timeout=10,
+            compression=None,
+        ) as ws:
             await ws.send(
                 json.dumps(
                     {

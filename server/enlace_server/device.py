@@ -32,10 +32,12 @@ import hashlib
 import json
 import logging
 import sys
+import time
 import uuid
 from pathlib import Path
 
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
 
 from .client import CLIENT_NAME, CLIENT_VERSION, ClientConfig, load_token
 
@@ -62,6 +64,30 @@ ACK_TIMEOUT_S = 30.0
 # retransmisión del último chunk sin reescribirlo (UploadManager),
 # así que reenviar es seguro; un ack perdido ya no mata la subida.
 MAX_CHUNK_RESENDS = 5
+
+# Supervivencia de la transferencia (Pieza S1 del plan Neon,
+# 30 dic 2026): la sesión de operaciones conecta SIN keepalive
+# RFC 6455 — los defaults de websockets (ping 20 s + timeout 20 s)
+# mataban la sesión a los ~50 s cuando el PING quedaba enterrado
+# tras la ventana binaria (cortes 1011 medidos el 29–30 dic; la
+# sonda P0-B cruzó 147 MB sin keepalive y sin un corte). La vida
+# de la sesión la vigila un watchdog de aplicación: en reposo,
+# pings explícitos; en transferencia, progreso real de bytes.
+IDLE_PING_INTERVAL_S = 25.0
+IDLE_PING_TIMEOUT_S = 20.0
+# Sin progreso de bytes durante este tiempo en plena transferencia,
+# la sesión se declara rota y se cierra (la reanudación de la
+# Pieza S2 recoge la operación donde quedó).
+TRANSFER_STALL_ABORT_S = 30.0
+
+
+class _UploadClosed:
+    """Centinela que _read_loop inyecta en las colas de subida al
+    morir la sesión: _upload_binary despierta en 0 ms con la causa,
+    en vez de esperar al timeout de atasco."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
 
 # Puentes de flujo (mecanismo general; uso vm_service_tunnel):
 # ventana y trozo espejo de BridgeManager en la app.
@@ -124,9 +150,30 @@ class DeviceSession:
         # Puentes de flujo: aperturas en espera y túneles vivos.
         self._bridge_open: dict[str, asyncio.Future] = {}
         self._tunnels: dict[str, VmTunnel] = {}
+        # Watchdog de sesión (S1): vida en reposo y progreso en
+        # transferencia; _ultimo_progreso se alimenta en _on_frame.
+        self._watchdog: asyncio.Task | None = None
+        self._closed_reason: str | None = None
+        self._transfers_activos = 0
+        self._ultimo_progreso = 0.0
 
     async def __aenter__(self) -> "DeviceSession":
-        self._ws = await connect(self.config.uri, proxy=self.config.proxy)
+        # Sin keepalive RFC 6455 (S1): con la ventana binaria en
+        # vuelo, el PING de la librería quedaba enterrado tras los
+        # datos y su timeout mataba sesiones sanas a los ~50 s
+        # (1011). La vida la vigila el watchdog de aplicación.
+        # max_size 4 MiB: el default de 1 MiB era una mina para los
+        # chunks de fetch_batch con cabecera.
+        self._ws = await connect(
+            self.config.uri,
+            proxy=self.config.proxy,
+            ping_interval=None,
+            ping_timeout=None,
+            close_timeout=5,
+            max_size=4 * 1024 * 1024,
+            write_limit=(256 * 1024, 64 * 1024),
+            compression=None,
+        )
         await self._ws.send(
             json.dumps(
                 {
@@ -138,9 +185,13 @@ class DeviceSession:
             )
         )
         self._reader = asyncio.create_task(self._read_loop())
+        self._ultimo_progreso = time.monotonic()
+        self._watchdog = asyncio.create_task(self._watchdog_loop())
         return self
 
     async def __aexit__(self, *exc) -> None:
+        if self._watchdog:
+            self._watchdog.cancel()
         for tunnel in list(self._tunnels.values()):
             await tunnel.close()
         if self._reader:
@@ -151,25 +202,103 @@ class DeviceSession:
     # -- recepción -----------------------------------------------------
 
     async def _read_loop(self) -> None:
+        reason: str | None = None
         try:
             async for raw in self._ws:
                 await self._on_frame(raw)
-        except Exception:  # la conexión cayó: los futuros pendientes fallan
-            for future in self._results.values():
+        except asyncio.CancelledError:
+            raise  # cierre local ordenado (__aexit__): no es una caída
+        except Exception as exc:  # la conexión cayó
+            reason = f"la conexión con la app se cerró: {exc}"
+        finally:
+            if reason is None and not self._reader_cancelled():
+                # EOF limpio sin excepción: la sesión también murió.
+                reason = "la conexión con la app se cerró"
+            if reason is not None:
+                self._fail_all_pending(reason)
+
+    def _reader_cancelled(self) -> bool:
+        task = asyncio.current_task()
+        return bool(task and task.cancelling() > 0)
+
+    def _fail_all_pending(self, reason: str) -> None:
+        """Despierta TODO lo que espera a la sesión, en 0 ms.
+
+        Antes (hasta S1) un EOF limpio no fallaba nada y las colas
+        de subida nadie las despertaba: una caída a mitad de
+        transferencia se descubría por timeouts de atasco, decenas
+        de segundos después, futuro a futuro.
+        """
+        self._closed_reason = reason
+        error = DeviceError(reason)
+        for group in (self._results, self._batch_acks, self._batch_status, self._bridge_open):
+            for future in group.values():
                 if not future.done():
-                    future.set_exception(DeviceError("la conexión con la app se cerró"))
-            for future in self._bridge_open.values():
-                if not future.done():
-                    future.set_exception(DeviceError("la conexión con la app se cerró"))
-            for state in self._downloads.values():
-                state["error"] = "la conexión con la app se cerró"
-                state["done"].set()
-            if self._fetch is not None:
-                self._fetch["error"] = "la conexión con la app se cerró"
-                self._fetch["done"].set()
+                    future.set_exception(error)
+        if self._sync_waiter is not None and not self._sync_waiter.done():
+            self._sync_waiter.set_exception(error)
+        for state in self._downloads.values():
+            state["error"] = reason
+            state["done"].set()
+        if self._fetch is not None:
+            self._fetch["error"] = reason
+            self._fetch["done"].set()
+        sentinel = _UploadClosed(reason)
+        for queue in self._upload_acks.values():
+            queue.put_nowait(sentinel)
+
+    async def _watchdog_loop(self) -> None:
+        """Vida de la sesión sin keepalive de librería (S1).
+
+        En reposo: un ping explícito cada IDLE_PING_INTERVAL_S con
+        su timeout — mantiene vivo el túnel y detecta el corte
+        idle. En transferencia: nada de pings (quedarían tras la
+        ventana); manda el progreso real de bytes, y si se para
+        TRANSFER_STALL_ABORT_S, la sesión se cierra y _read_loop
+        despierta a todos con la causa.
+        """
+        ultimo_ping = time.monotonic()
+        while True:
+            await asyncio.sleep(5)
+            if self._ws is None:
+                return
+            ahora = time.monotonic()
+            if self._transfers_activos > 0:
+                if ahora - self._ultimo_progreso > TRANSFER_STALL_ABORT_S:
+                    log.warning(
+                        "transferencia sin progreso durante %.0f s; cierro la sesión",
+                        TRANSFER_STALL_ABORT_S,
+                    )
+                    await self._cerrar_por_watchdog()
+                    return
+                continue
+            if ahora - ultimo_ping >= IDLE_PING_INTERVAL_S:
+                ultimo_ping = ahora
+                try:
+                    # ping() termina al ENVIAR y devuelve el futuro
+                    # del pong: hay que esperar ese futuro, no la
+                    # corrutina (crítica fresca PR #40, H-1).
+                    pong = await self._ws.ping()
+                    await asyncio.wait_for(pong, IDLE_PING_TIMEOUT_S)
+                except Exception:
+                    log.warning("ping de reposo sin respuesta; cierro la sesión")
+                    await self._cerrar_por_watchdog()
+                    return
+
+    async def _cerrar_por_watchdog(self) -> None:
+        """Cierre activo de una sesión rota (§2.1): close con 2 s de
+        margen y abort del transporte si se excede (PR #40, L-1)."""
+        try:
+            await asyncio.wait_for(self._ws.close(), 2.0)
+        except Exception:
+            transport = getattr(self._ws, "transport", None)
+            if transport is not None:
+                transport.abort()
 
     async def _on_frame(self, raw: str | bytes) -> None:
         if isinstance(raw, bytes):
+            # Un chunk de fetch es progreso real de bytes (S1).
+            self._ultimo_progreso = time.monotonic()
             # Chunks de un fetch_batch en curso: al fichero actual.
             state = self._fetch
             if state is not None and state.get("current") is not None:
@@ -201,6 +330,11 @@ class DeviceSession:
         if not isinstance(frame, dict):
             return
         kind = frame.get("type")
+        if kind != "presence":
+            # Progreso real (S1): toda trama menos la presencia
+            # periódica, que llega cada ~30 s aunque la operación
+            # en curso esté muerta (crítica fresca PR #40, M-1).
+            self._ultimo_progreso = time.monotonic()
         if kind == "presence":
             # Cortesía del protocolo: confirmar cada presencia.
             await self._ws.send(json.dumps({"type": "ack", "ts": frame.get("ts")}))
@@ -462,6 +596,8 @@ class DeviceSession:
             if remaining <= 0:
                 raise TimeoutError
             ack = await asyncio.wait_for(queue.get(), remaining)
+            if isinstance(ack, _UploadClosed):
+                raise DeviceError(ack.reason) from None
             if not ack.get("ok"):
                 raise DeviceError(f"chunk rechazado: {ack.get('detail')}")
             next_seq = ack.get("nextSeq")
@@ -483,35 +619,60 @@ class DeviceSession:
         upload_id = uuid.uuid4().hex
         queue: asyncio.Queue = asyncio.Queue()
         self._upload_acks[upload_id] = queue
+        self._transfers_activos += 1
+        # La transferencia arranca con el reloj fresco: su
+        # primer ack/chunk puede tardar (PR #40, M-1).
+        self._ultimo_progreso = time.monotonic()
         try:
-            await self._ws.send(
-                json.dumps(
-                    {
-                        "type": "upload_start",
-                        "uploadId": upload_id,
-                        "fileName": local_path.name,
-                        "sizeBytes": source.size,
-                        "sha256": source.sha256,
-                    }
-                )
-            )
-            ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
-            if not ack.get("ok"):
-                raise DeviceError(f"subida rechazada: {ack.get('detail')}")
-            if ack.get("binary"):
-                await self._upload_binary(source, upload_id, queue)
-            else:
-                await self._upload_legacy(source, upload_id, queue)
-            await self._ws.send(
-                json.dumps({"type": "upload_finish", "uploadId": upload_id})
-            )
-            ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
-            if not ack.get("ok"):
-                raise DeviceError(f"subida no verificada: {ack.get('detail')}")
-            return str(ack.get("path") or "")
+            return await self._upload_file_inner(source, local_path, upload_id, queue)
+        except ConnectionClosed:
+            # Enviar sobre un socket ya muerto filtra la excepción
+            # de la librería; el contrato de la sesión es DeviceError
+            # con la causa registrada por _read_loop si ya la vio.
+            raise DeviceError(
+                self._closed_reason or "la conexión con la app se cerró"
+            ) from None
         finally:
+            self._transfers_activos -= 1
             self._upload_acks.pop(upload_id, None)
             source.close()
+
+    async def _upload_file_inner(
+        self,
+        source: _FileSource,
+        local_path: Path,
+        upload_id: str,
+        queue: asyncio.Queue,
+    ) -> str:
+        await self._ws.send(
+            json.dumps(
+                {
+                    "type": "upload_start",
+                    "uploadId": upload_id,
+                    "fileName": local_path.name,
+                    "sizeBytes": source.size,
+                    "sha256": source.sha256,
+                }
+            )
+        )
+        ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
+        if isinstance(ack, _UploadClosed):
+            raise DeviceError(ack.reason) from None
+        if not ack.get("ok"):
+            raise DeviceError(f"subida rechazada: {ack.get('detail')}")
+        if ack.get("binary"):
+            await self._upload_binary(source, upload_id, queue)
+        else:
+            await self._upload_legacy(source, upload_id, queue)
+        await self._ws.send(
+            json.dumps({"type": "upload_finish", "uploadId": upload_id})
+        )
+        ack = await asyncio.wait_for(queue.get(), ACK_TIMEOUT_S)
+        if isinstance(ack, _UploadClosed):
+            raise DeviceError(ack.reason) from None
+        if not ack.get("ok"):
+            raise DeviceError(f"subida no verificada: {ack.get('detail')}")
+        return str(ack.get("path") or "")
 
     async def _upload_legacy(self, source: _FileSource, upload_id: str, queue: asyncio.Queue) -> None:
         """La vía original: base64 en tramas de texto, ack por chunk."""
@@ -550,16 +711,27 @@ class DeviceSession:
         Cada trama es [16 B id][4 B seq big-endian][datos en crudo].
         La app confirma con una marca acumulativa (nextSeq); el
         emisor mantiene hasta UPLOAD_WINDOW_BYTES sin confirmar en
-        vuelo y solo se detiene cuando la ventana se llena. Si la
-        marca deja de avanzar, pregunta el estado (upload_status) y
-        reenvía desde la marca de la app: reenviar un chunk ya
-        escrito es inocuo (la app lo re-confirma sin reescribir).
+        vuelo y solo se detiene cuando la ventana se llena.
+
+        Atascos (S1, plan Neon): la versión anterior, al no avanzar
+        la marca en STALL_TIMEOUT_S, rebobinaba `sent = acked` y
+        reinyectaba la ventana entera (8 MiB duplicados sobre el
+        mismo TCP congestionado, cada 15 s). Ahora un atasco solo
+        provoca una pregunta de estado (upload_status, 64 B): la
+        respuesta trae la marca verdadera de la app, y solo si esa
+        marca queda por detrás de lo ya enviado (hueco real, no un
+        ack tardío) se rebobina hasta ella — se reenvía la cola
+        perdida, nunca la ventana a ciegas. Sin progreso durante
+        TRANSFER_STALL_ABORT_S la subida muere con la causa (el
+        watchdog cierra la sesión en paralelo y la Pieza S2
+        reanudará la operación en otra).
         """
         uid = uuid.UUID(upload_id).bytes
         total = (source.size + BINARY_CHUNK_BYTES - 1) // BINARY_CHUNK_BYTES
         sent = 0
         acked = 0
-        stalls = 0
+        ultimo_avance = time.monotonic()
+        sonda_en_vuelo = False
         while acked < total:
             while (
                 sent < total
@@ -571,26 +743,41 @@ class DeviceSession:
             try:
                 ack = await asyncio.wait_for(queue.get(), STALL_TIMEOUT_S)
             except asyncio.TimeoutError:
-                stalls += 1
-                if stalls > MAX_CHUNK_RESENDS:
+                if time.monotonic() - ultimo_avance > TRANSFER_STALL_ABORT_S:
                     raise DeviceError(
-                        f"subida binaria estancada en el chunk {acked}/{total}"
+                        f"subida binaria sin progreso durante "
+                        f"{TRANSFER_STALL_ABORT_S:.0f} s en el chunk {acked}/{total}"
                     ) from None
-                log.warning(
-                    "subida binaria sin avance en %.0f s; pregunto el estado (%d/%d)",
-                    STALL_TIMEOUT_S, stalls, MAX_CHUNK_RESENDS,
-                )
-                sent = acked  # reenviar desde la marca confirmada
-                await self._ws.send(
-                    json.dumps({"type": "upload_status", "uploadId": upload_id})
-                )
+                if not sonda_en_vuelo:
+                    log.warning(
+                        "subida binaria sin avance en %.0f s; pregunto el estado "
+                        "(sin reenviar la ventana)",
+                        STALL_TIMEOUT_S,
+                    )
+                    sonda_en_vuelo = True
+                    await self._ws.send(
+                        json.dumps({"type": "upload_status", "uploadId": upload_id})
+                    )
                 continue
+            if isinstance(ack, _UploadClosed):
+                raise DeviceError(ack.reason) from None
             if not ack.get("ok"):
                 raise DeviceError(f"chunk rechazado: {ack.get('detail')}")
             nxt = ack.get("nextSeq")
-            if nxt is not None and nxt > acked:
+            if nxt is None:
+                continue
+            if sonda_en_vuelo:
+                # La respuesta a la sonda es la marca verdadera:
+                # manda sobre lo creído, en las dos direcciones.
+                sonda_en_vuelo = False
+                if nxt < sent:
+                    sent = nxt  # hueco real: se reenvía solo la cola perdida
+                if nxt != acked:
+                    acked = nxt
+                    ultimo_avance = time.monotonic()
+            elif nxt > acked:
                 acked = nxt
-                stalls = 0
+                ultimo_avance = time.monotonic()
 
     async def upload_apk(self, local_path: Path) -> str:
         """Alias histórico de [upload_file] (la subida nació para APKs)."""
@@ -811,12 +998,17 @@ class DeviceSession:
         state["on_file"] = on_file
         state["on_file_end"] = on_file_end
         self._fetch = state
+        self._transfers_activos += 1
+        # La transferencia arranca con el reloj fresco: su
+        # primer ack/chunk puede tardar (PR #40, M-1).
+        self._ultimo_progreso = time.monotonic()
         try:
             await self._ws.send(
                 json.dumps({"type": "fetch_start", "batchId": batch_id})
             )
             await asyncio.wait_for(state["done"].wait(), timeout)
         finally:
+            self._transfers_activos -= 1
             current = state.get("current")
             if current is not None:
                 current["fh"].close()

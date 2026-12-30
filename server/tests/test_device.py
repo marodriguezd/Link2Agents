@@ -60,6 +60,16 @@ class FakeApp:
         # el test lo pide; las tramas binarias recibidas se anotan.
         self.binary_uploads = False
         self.binary_frames: list[int] = []
+        # S1: seqs binarias recibidas, en orden de llegada.
+        self.binary_seqs: list[int] = []
+        # S1: los datos se escriben pero ningún ack binario sale
+        # (solo responde la sonda upload_status, por la vía de texto).
+        self.mute_binary_acks = False
+        # S1: la primera llegada de estas seqs se descarta entera
+        # (hueco real: ni se escribe ni avanza la marca).
+        self.drop_binary_chunks: set[int] = set()
+        # S1: tras el ack de upload_start, la conexión se cierra.
+        self.close_after_upload_start = False
         self.commands: dict[str, dict] = {}
         self.executions: list[str] = []
         self.history: list[dict] = []
@@ -147,6 +157,9 @@ class FakeApp:
                             "binary": self.binary_uploads,
                         }
                     ))
+                    if self.close_after_upload_start:
+                        await ws.close()
+                        return
                 elif kind == "upload_status":
                     up = uploads.get(frame["uploadId"])
                     await ws.send(json.dumps(
@@ -529,6 +542,7 @@ class FakeApp:
         upload_id = raw[:16].hex()
         seq = int.from_bytes(raw[16:20], "big")
         self.binary_frames.append(len(raw))
+        self.binary_seqs.append(seq)
         up = uploads.get(upload_id)
         if up is None:
             await ws.send(json.dumps(
@@ -540,9 +554,15 @@ class FakeApp:
                 }
             ))
             return
-        if seq == up["next"]:
+        if seq in self.drop_binary_chunks:
+            self.drop_binary_chunks.discard(seq)
+            # Hueco: no se escribe; la marca no avanza (abajo se
+            # responde con la marca actual, como la app real).
+        elif seq == up["next"]:
             up["data"] += raw[20:]
             up["next"] += 1
+        if self.mute_binary_acks:
+            return
         await ws.send(json.dumps(
             {
                 "type": "upload_ack",
@@ -846,6 +866,140 @@ def test_upload_binary_windowed_fast_path(tmp_path: Path):
     assert app.uploaded["/cache/uploads/grande.apk"] == payload
     assert len(app.binary_frames) == 3
     assert max(app.binary_frames) > 1024 * 1024  # chunks reales de 1 MiB
+
+
+def test_upload_binary_lost_acks_probe_without_resend(tmp_path: Path, monkeypatch):
+    """S1: si los acks binarios se pierden pero los datos llegan,
+    la sonda de estado recupera la marca verdadera y NO se
+    reenvía ni un chunk (el reenvío ciego de la ventana era el
+    bug: 8 MiB duplicados sobre el TCP congestionado)."""
+    app = FakeApp()
+    app.binary_uploads = True
+    app.mute_binary_acks = True
+    monkeypatch.setattr(device_module, "BINARY_CHUNK_BYTES", 30_000)
+    monkeypatch.setattr(device_module, "STALL_TIMEOUT_S", 0.3)
+    apk = tmp_path / "grande.apk"
+    payload = os.urandom(70_000)  # 3 chunks de 30_000
+    apk.write_bytes(payload)
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            path = await device.upload_apk(apk)
+        assert path == "/cache/uploads/grande.apk"
+
+    run_with_app(app, scenario)
+    assert app.uploaded["/cache/uploads/grande.apk"] == payload
+    assert app.binary_seqs == [0, 1, 2]  # cada chunk, una sola vez
+
+
+def test_upload_binary_gap_resends_only_the_tail(tmp_path: Path, monkeypatch):
+    """S1: con un hueco real (un chunk se pierde de camino), la
+    sonda revela la marca y se reenvía solo la cola perdida —
+    el chunk ya escrito no se repite."""
+    app = FakeApp()
+    app.binary_uploads = True
+    app.drop_binary_chunks = {1}
+    monkeypatch.setattr(device_module, "BINARY_CHUNK_BYTES", 30_000)
+    monkeypatch.setattr(device_module, "STALL_TIMEOUT_S", 0.3)
+    apk = tmp_path / "grande.apk"
+    payload = os.urandom(70_000)
+    apk.write_bytes(payload)
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            path = await device.upload_apk(apk)
+        assert path == "/cache/uploads/grande.apk"
+
+    run_with_app(app, scenario)
+    assert app.uploaded["/cache/uploads/grande.apk"] == payload
+    assert app.binary_seqs == [0, 1, 2, 1, 2]  # la cola, no la ventana
+
+
+def test_upload_binary_session_death_wakes_immediately(tmp_path: Path):
+    """S1: si la sesión muere a mitad de subida (EOF limpio
+    incluido), la subida despierta en 0 ms con la causa — antes
+    el EOF no fallaba ningún futuro y la subida lo descubría
+    por timeouts de atasco, decenas de segundos después."""
+    app = FakeApp()
+    app.binary_uploads = True
+    app.close_after_upload_start = True
+    apk = tmp_path / "grande.apk"
+    apk.write_bytes(os.urandom(70_000))
+    marcas: dict[str, float] = {}
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            marcas["t0"] = asyncio.get_running_loop().time()
+            with pytest.raises(device_module.DeviceError):
+                await device.upload_apk(apk)
+            marcas["t1"] = asyncio.get_running_loop().time()
+
+    run_with_app(app, scenario)
+    assert marcas["t1"] - marcas["t0"] < 10  # ni un timeout de atasco (15 s)
+
+
+class _WsMudo:
+    """Sustituto del websocket para los tests del watchdog: su
+    ping() devuelve un futuro que nunca se completa (un peer que
+    no responde pongs) y su close() deja constancia. El watchdog
+    lee device._ws en cada vuelta, así que sustituirlo tras
+    conectar surte efecto."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def ping(self):
+        return asyncio.get_running_loop().create_future()
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def test_watchdog_idle_detects_a_mute_peer(monkeypatch):
+    """S1 / crítica PR #40 (H-1): el ping de reposo espera el
+    PONG de verdad. Con la forma rota (wait_for sobre la
+    corrutina de ping, que termina al enviar) el timeout nunca
+    medía el pong y el watchdog jamás cerraba: este test se
+    quedaría esperando hasta su propia aserción."""
+    monkeypatch.setattr(device_module, "IDLE_PING_INTERVAL_S", 0.2)
+    monkeypatch.setattr(device_module, "IDLE_PING_TIMEOUT_S", 0.3)
+    app = FakeApp()
+    stub = _WsMudo()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            device._ws = stub  # el peer deja de responder pongs
+            t0 = asyncio.get_running_loop().time()
+            while not stub.closed:
+                if asyncio.get_running_loop().time() - t0 > 12:
+                    raise AssertionError("el watchdog no cerró la sesión muda")
+                await asyncio.sleep(0.1)
+
+    run_with_app(app, scenario)
+    assert stub.closed
+
+
+def test_watchdog_transfer_aborts_without_progress(monkeypatch):
+    """S1 / crítica PR #40 (L-3): en modo transferencia el
+    watchdog cierra la sesión cuando el progreso real de bytes
+    se para más allá del umbral."""
+    monkeypatch.setattr(device_module, "TRANSFER_STALL_ABORT_S", 1.0)
+    app = FakeApp()
+    stub = _WsMudo()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            device._ws = stub
+            device._transfers_activos = 1
+            device._ultimo_progreso = asyncio.get_running_loop().time() - 60
+            t0 = asyncio.get_running_loop().time()
+            while not stub.closed:
+                if asyncio.get_running_loop().time() - t0 > 12:
+                    raise AssertionError("el watchdog no abortó la transferencia muerta")
+                await asyncio.sleep(0.1)
+
+    run_with_app(app, scenario)
+    assert stub.closed
 
 
 def test_upload_without_binary_announce_uses_legacy(tmp_path: Path):

@@ -36,6 +36,28 @@ class MiniWsServerTest {
         }
     }
 
+    private class PingOnMessageHandler : MiniWsServer.Handler {
+        override fun onOpen(conn: MiniWsServer.Connection) {}
+        override fun onMessage(conn: MiniWsServer.Connection, text: String) {
+            conn.sendPing()
+        }
+    }
+
+    @Test
+    fun `the server can ping the peer (S1 liveness probe)`() {
+        val server = MiniWsServer("/enlace", PingOnMessageHandler())
+        val port = server.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            val client = RawWsClient.connect(port)
+            client.sendFrame(0x1, "hola".toByteArray(Charsets.UTF_8))
+            val frame = client.readFrame()
+            assertTrue(frame != null && frame.opcode == 0x9)
+            client.close()
+        } finally {
+            server.stop()
+        }
+    }
+
     private fun withServer(block: (Int) -> Unit) {
         val server = MiniWsServer("/enlace", EchoHandler())
         val port = server.start(InetAddress.getByName("127.0.0.1"), 0)
