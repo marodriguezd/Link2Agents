@@ -58,6 +58,9 @@ class MiniWsServer(
 
         /** One binary frame (fetch_batch chunks; uploads ride the same opcode inbound). */
         fun sendBinary(payload: ByteArray)
+
+        /** Liveness probe (S1): the peer's PONG counts as activity. */
+        fun sendPing()
         fun close(code: Int = 1000, reason: String = "")
     }
 
@@ -96,6 +99,16 @@ class MiniWsServer(
     }
 
     private fun serve(socket: Socket) {
+        // Socket hygiene (S1): no Nagle delay on acks, 1 MiB buffers
+        // for the big binary frames, and a read timeout well above
+        // the presence cadence (30 s) so a half-open zombie frees
+        // its thread and session slot instead of hanging forever.
+        runCatching {
+            socket.tcpNoDelay = true
+            socket.soTimeout = READ_TIMEOUT_MS
+            socket.receiveBufferSize = 1024 * 1024
+            socket.sendBufferSize = 1024 * 1024
+        }
         val conn = Conn(socket)
         try {
             if (!handshake(socket)) return
@@ -115,7 +128,7 @@ class MiniWsServer(
 
     /** HTTP upgrade handshake. Returns false (after answering) to refuse. */
     private fun handshake(socket: Socket): Boolean {
-        val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
+        val input = DataInputStream(BufferedInputStream(socket.getInputStream(), 256 * 1024))
         val output = socket.getOutputStream()
         val headerBytes = readHeaderBlock(input) ?: return false
         val headerText = String(headerBytes, Charsets.US_ASCII)
@@ -263,7 +276,7 @@ class MiniWsServer(
     private inner class Conn(val socket: Socket) : Connection {
         override val remoteAddress: String =
             socket.inetAddress?.hostAddress ?: "unknown"
-        private val output: OutputStream = BufferedOutputStream(socket.getOutputStream())
+        private val output: OutputStream = BufferedOutputStream(socket.getOutputStream(), 256 * 1024)
         private val sendLock = Any()
 
         @Volatile var closeCode: Int = 1006
@@ -275,6 +288,10 @@ class MiniWsServer(
 
         override fun sendBinary(payload: ByteArray) {
             sendFrame(OP_BINARY, payload)
+        }
+
+        override fun sendPing() {
+            sendFrame(OP_PING, ByteArray(0))
         }
 
         fun sendFrame(opcode: Int, payload: ByteArray) {
@@ -325,6 +342,9 @@ class MiniWsServer(
 
     private companion object {
         const val BACKLOG = 8
+
+        /** Read timeout per connection (S1): 90 s = 3× the presence cadence. */
+        const val READ_TIMEOUT_MS = 90_000
         const val MAX_HEADER_BYTES = 16 * 1024
         const val MAX_FRAME_BYTES = 64 * 1024
 

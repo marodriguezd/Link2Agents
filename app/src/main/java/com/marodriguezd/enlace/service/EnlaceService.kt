@@ -54,6 +54,7 @@ class EnlaceService : Service() {
     private val fetchSessions = java.util.concurrent.ConcurrentHashMap<String, EnlaceListener.Session>()
     private var orderExecutor: ScheduledExecutorService? = null
     private var uploadChunkExecutor: java.util.concurrent.ExecutorService? = null
+    private var fetchStreamExecutor: java.util.concurrent.ExecutorService? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -117,6 +118,7 @@ class EnlaceService : Service() {
         // thread too — a healthy harvest takes minutes and must
         // never queue orders behind it (fresh critic, PR #37, M-1).
         val fetchStream = Executors.newSingleThreadExecutor()
+        fetchStreamExecutor = fetchStream
         // Piel TS (P2): the command ledger over the same history —
         // queue, dedupe, batches and sync all fold over this file.
         val ledger = com.marodriguezd.enlace.executor.CommandLedger(history)
@@ -382,6 +384,23 @@ class EnlaceService : Service() {
             0
         }
         activeListener.closeStaleUnauthenticated(now, AUTH_TIMEOUT_MS)
+
+        // S1: probe authenticated sessions gone quiet. A healthy
+        // peer answers presence with its courtesy ack (~30 s), so
+        // 45 s of inbound silence means suspect: the PONG revives
+        // lastInboundMs, and a half-open zombie instead dies on
+        // the socket read timeout (90 s) and frees its slot.
+        for (session in activeListener.authenticatedSessions()) {
+            if (session.lastInboundMs > 0L && now - session.lastInboundMs > PING_IDLE_MS) {
+                runCatching { session.sendPing() }
+            }
+        }
+        // S1: while sessions are live, keep the pass wake lock
+        // from expiring mid-transfer (it only exists when the
+        // owner enabled keepAwake at start).
+        if (wakeLock != null && activeListener.authenticatedSessions().isNotEmpty()) {
+            runCatching { wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MS) }
+        }
 
         val (lastInbound, connectedSince) = activeListener.aggregateInbound()
         val hasSession = connectedSince > 0L
@@ -896,6 +915,8 @@ class EnlaceService : Service() {
         orderExecutor = null
         uploadChunkExecutor?.shutdownNow()
         uploadChunkExecutor = null
+        fetchStreamExecutor?.shutdownNow()
+        fetchStreamExecutor = null
         listener?.stop()
         listener = null
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -969,6 +990,9 @@ class EnlaceService : Service() {
         private const val PRESENCE_SECONDS = 30L
 
         private const val AUTH_TIMEOUT_MS = 30_000L
+
+        /** S1: inbound silence after which a session gets pinged. */
+        private const val PING_IDLE_MS = 45_000L
         private const val WAKE_LOCK_TAG = "Enlace::PasadaWakeLock"
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
 

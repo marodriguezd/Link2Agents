@@ -45,6 +45,9 @@ class EnlaceListener(
         fun send(text: String) = conn.send(text)
 
         fun sendBinary(payload: ByteArray) = conn.sendBinary(payload)
+
+        /** Liveness probe (S1): the service pings quiet sessions. */
+        fun sendPing() = conn.sendPing()
     }
 
     private val sessions = ConcurrentHashMap<MiniWsServer.Connection, Session>()
@@ -198,6 +201,6 @@ class EnlaceListener(
     companion object {
         const val PORT = 8787
         const val WS_PATH = "/enlace"
-        const val MAX_SESSIONS = 8
+        const val MAX_SESSIONS = 16
     }
 }
