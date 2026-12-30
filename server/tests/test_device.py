@@ -938,6 +938,70 @@ def test_upload_binary_session_death_wakes_immediately(tmp_path: Path):
     assert marcas["t1"] - marcas["t0"] < 10  # ni un timeout de atasco (15 s)
 
 
+class _WsMudo:
+    """Sustituto del websocket para los tests del watchdog: su
+    ping() devuelve un futuro que nunca se completa (un peer que
+    no responde pongs) y su close() deja constancia. El watchdog
+    lee device._ws en cada vuelta, así que sustituirlo tras
+    conectar surte efecto."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def ping(self):
+        return asyncio.get_running_loop().create_future()
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def test_watchdog_idle_detects_a_mute_peer(monkeypatch):
+    """S1 / crítica PR #40 (H-1): el ping de reposo espera el
+    PONG de verdad. Con la forma rota (wait_for sobre la
+    corrutina de ping, que termina al enviar) el timeout nunca
+    medía el pong y el watchdog jamás cerraba: este test se
+    quedaría esperando hasta su propia aserción."""
+    monkeypatch.setattr(device_module, "IDLE_PING_INTERVAL_S", 0.2)
+    monkeypatch.setattr(device_module, "IDLE_PING_TIMEOUT_S", 0.3)
+    app = FakeApp()
+    stub = _WsMudo()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            device._ws = stub  # el peer deja de responder pongs
+            t0 = asyncio.get_running_loop().time()
+            while not stub.closed:
+                if asyncio.get_running_loop().time() - t0 > 12:
+                    raise AssertionError("el watchdog no cerró la sesión muda")
+                await asyncio.sleep(0.1)
+
+    run_with_app(app, scenario)
+    assert stub.closed
+
+
+def test_watchdog_transfer_aborts_without_progress(monkeypatch):
+    """S1 / crítica PR #40 (L-3): en modo transferencia el
+    watchdog cierra la sesión cuando el progreso real de bytes
+    se para más allá del umbral."""
+    monkeypatch.setattr(device_module, "TRANSFER_STALL_ABORT_S", 1.0)
+    app = FakeApp()
+    stub = _WsMudo()
+
+    async def scenario(config: ClientConfig) -> None:
+        async with DeviceSession(config, TOKEN) as device:
+            device._ws = stub
+            device._transfers_activos = 1
+            device._ultimo_progreso = asyncio.get_running_loop().time() - 60
+            t0 = asyncio.get_running_loop().time()
+            while not stub.closed:
+                if asyncio.get_running_loop().time() - t0 > 12:
+                    raise AssertionError("el watchdog no abortó la transferencia muerta")
+                await asyncio.sleep(0.1)
+
+    run_with_app(app, scenario)
+    assert stub.closed
+
+
 def test_upload_without_binary_announce_uses_legacy(tmp_path: Path):
     """Sin el anuncio en upload_start, el cliente se queda en la
     vía base64 original: compatibilidad con apps anteriores a F3."""

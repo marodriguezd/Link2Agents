@@ -269,22 +269,36 @@ class DeviceSession:
                         "transferencia sin progreso durante %.0f s; cierro la sesión",
                         TRANSFER_STALL_ABORT_S,
                     )
-                    await self._ws.close()
+                    await self._cerrar_por_watchdog()
                     return
                 continue
             if ahora - ultimo_ping >= IDLE_PING_INTERVAL_S:
                 ultimo_ping = ahora
                 try:
-                    await asyncio.wait_for(self._ws.ping(), IDLE_PING_TIMEOUT_S)
+                    # ping() termina al ENVIAR y devuelve el futuro
+                    # del pong: hay que esperar ese futuro, no la
+                    # corrutina (crítica fresca PR #40, H-1).
+                    pong = await self._ws.ping()
+                    await asyncio.wait_for(pong, IDLE_PING_TIMEOUT_S)
                 except Exception:
                     log.warning("ping de reposo sin respuesta; cierro la sesión")
-                    await self._ws.close()
+                    await self._cerrar_por_watchdog()
                     return
 
+    async def _cerrar_por_watchdog(self) -> None:
+        """Cierre activo de una sesión rota (§2.1): close con 2 s de
+        margen y abort del transporte si se excede (PR #40, L-1)."""
+        try:
+            await asyncio.wait_for(self._ws.close(), 2.0)
+        except Exception:
+            transport = getattr(self._ws, "transport", None)
+            if transport is not None:
+                transport.abort()
+
     async def _on_frame(self, raw: str | bytes) -> None:
-        # Toda trama entrante es progreso: alimenta al watchdog (S1).
-        self._ultimo_progreso = time.monotonic()
         if isinstance(raw, bytes):
+            # Un chunk de fetch es progreso real de bytes (S1).
+            self._ultimo_progreso = time.monotonic()
             # Chunks de un fetch_batch en curso: al fichero actual.
             state = self._fetch
             if state is not None and state.get("current") is not None:
@@ -316,6 +330,11 @@ class DeviceSession:
         if not isinstance(frame, dict):
             return
         kind = frame.get("type")
+        if kind != "presence":
+            # Progreso real (S1): toda trama menos la presencia
+            # periódica, que llega cada ~30 s aunque la operación
+            # en curso esté muerta (crítica fresca PR #40, M-1).
+            self._ultimo_progreso = time.monotonic()
         if kind == "presence":
             # Cortesía del protocolo: confirmar cada presencia.
             await self._ws.send(json.dumps({"type": "ack", "ts": frame.get("ts")}))
@@ -601,6 +620,9 @@ class DeviceSession:
         queue: asyncio.Queue = asyncio.Queue()
         self._upload_acks[upload_id] = queue
         self._transfers_activos += 1
+        # La transferencia arranca con el reloj fresco: su
+        # primer ack/chunk puede tardar (PR #40, M-1).
+        self._ultimo_progreso = time.monotonic()
         try:
             return await self._upload_file_inner(source, local_path, upload_id, queue)
         except ConnectionClosed:
@@ -977,6 +999,9 @@ class DeviceSession:
         state["on_file_end"] = on_file_end
         self._fetch = state
         self._transfers_activos += 1
+        # La transferencia arranca con el reloj fresco: su
+        # primer ack/chunk puede tardar (PR #40, M-1).
+        self._ultimo_progreso = time.monotonic()
         try:
             await self._ws.send(
                 json.dumps({"type": "fetch_start", "batchId": batch_id})

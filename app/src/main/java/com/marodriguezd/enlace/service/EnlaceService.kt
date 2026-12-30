@@ -397,9 +397,16 @@ class EnlaceService : Service() {
         }
         // S1: while sessions are live, keep the pass wake lock
         // from expiring mid-transfer (it only exists when the
-        // owner enabled keepAwake at start).
-        if (wakeLock != null && activeListener.authenticatedSessions().isNotEmpty()) {
-            runCatching { wakeLock?.acquire(WAKE_LOCK_TIMEOUT_MS) }
+        // owner enabled keepAwake at start). Release + acquire:
+        // on a non-reference-counted lock, acquire() alone may
+        // not restart the timeout on some AOSP versions (fresh
+        // critic, PR #40, L-2); the gap is microseconds per tick.
+        val lock = wakeLock
+        if (lock != null && activeListener.authenticatedSessions().isNotEmpty()) {
+            runCatching {
+                if (lock.isHeld) lock.release()
+                lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
         }
 
         val (lastInbound, connectedSince) = activeListener.aggregateInbound()
