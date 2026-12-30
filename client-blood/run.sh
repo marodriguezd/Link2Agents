@@ -8,7 +8,7 @@
 set -e
 for p in 3128 3130; do
   SOCK=/tmp/egress-relay-$p.sock
-  if ! ss -x 2>/dev/null | grep -q "$SOCK"; then
+  if ! ss -xl 2>/dev/null | grep -q "$SOCK"; then
     rm -f "$SOCK"
     nohup socat UNIX-LISTEN:$SOCK,fork,reuseaddr TCP:hatch-egress-proxy:$p >/dev/null 2>&1 &
   fi

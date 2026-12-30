@@ -142,6 +142,15 @@ The Python side: `cd server && uv sync --group dev && python -m
 pytest tests`. The TypeScript SDK: `cd ops/ts && npm test`.
 Needs JDK 21 and the Android SDK (compile SDK 37, min SDK 26).
 
+Exception, recorded deliberately: the Blood client in
+`client-blood/` is not built by the gauntlet yet (the Blood
+toolchain is not installed in CI). Its own gate is
+`cd client-blood && blood check && blood test &&
+tests/paridad_b0.sh` — unit tests for the proxy parser plus a
+hermetic parity run against the Python suite's FakeApp and raw
+protocol probes. Folding it into the gauntlet is pending a
+decision on installing the Blood toolchain in CI.
+
 Version bumps are deliberate: latest fully stable only, and every
 dependency adoption is recorded with its vulnerability check in
 `docs/dependencias.md`. (Standing example: the app implements
@@ -157,6 +166,9 @@ in that file.)
   minimal UI (`MainActivity.kt`, `ui/`).
 - `server/` — the Python backend (client, device session,
   reference server, systemd units, `install.sh`).
+- `client-blood/` — the Blood client: the VM-side migration of
+  the Python client (transport, session, orders), built piece
+  by piece against the Python implementation as parity oracle.
 - `ops/` — `catalog.json` and the TypeScript SDK (`ops/ts/`).
 - `docs/` — protocol, design notes, dependency record.
 - `skills/` — the vendored skills set for this stack, plus
