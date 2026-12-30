@@ -1,0 +1,54 @@
+namespace enlace_blood
+
+// Tabla de formatos de URL de proxy de la crítica fresca de la
+// PR #41 (M-1): la réplica que el crítico compiló, convertida
+// en tests permanentes del parseo real.
+
+test "proxy con credencial simple" {
+    let p = parse_proxy("http://user:pass@127.0.0.1:18801") ?? ProxyParts { host: "?", port: 0, auth64: "?" }
+    assert p.host == "127.0.0.1"
+    assert p.port == 18801
+    assert p.auth64 == "dXNlcjpwYXNz" // user:pass
+}
+
+test "proxy con @ en la clave: manda la ultima @" {
+    let p = parse_proxy("http://user:p@ss@127.0.0.1:18801") ?? ProxyParts { host: "?", port: 0, auth64: "?" }
+    assert p.host == "127.0.0.1"
+    assert p.port == 18801
+    assert p.auth64 == "dXNlcjpwQHNz" // user:p@ss
+}
+
+test "proxy con clave percent-codificada se decodifica" {
+    let p = parse_proxy("http://user:p%40ss@127.0.0.1:18801") ?? ProxyParts { host: "?", port: 0, auth64: "?" }
+    assert p.host == "127.0.0.1"
+    assert p.auth64 == "dXNlcjpwQHNz" // user:p@ss tras decodificar
+}
+
+test "proxy sin credenciales no mutila el host ni envia auth" {
+    let p = parse_proxy("http://127.0.0.1:18801") ?? ProxyParts { host: "?", port: 0, auth64: "?" }
+    assert p.host == "127.0.0.1"
+    assert p.port == 18801
+    assert p.auth64 == ""
+    let q = parse_proxy("http://localhost:18801") ?? ProxyParts { host: "?", port: 0, auth64: "?" }
+    assert q.host == "localhost"
+}
+
+test "proxy con barra final y esquema https" {
+    let p = parse_proxy("http://user:pass@proxyhost:3128/") ?? ProxyParts { host: "?", port: 0, auth64: "?" }
+    assert p.host == "proxyhost"
+    assert p.port == 3128
+    let q = parse_proxy("https://user:pass@proxyhost:3128") ?? ProxyParts { host: "?", port: 0, auth64: "?" }
+    assert q.host == "proxyhost"
+    assert q.auth64 == "dXNlcjpwYXNz"
+}
+
+test "proxy con dos puntos en la clave" {
+    let p = parse_proxy("http://user:pa:ss@proxyhost:3128") ?? ProxyParts { host: "?", port: 0, auth64: "?" }
+    assert p.auth64 == "dXNlcjpwYTpzcw==" // user:pa:ss
+}
+
+test "proxy sin puerto o con esquema raro no vale" {
+    assert parse_proxy("http://user:pass@proxyhost").is_none()
+    assert parse_proxy("socks5://user:pass@proxyhost:1080").is_none()
+    assert parse_proxy("http://user:pass@proxyhost:abc").is_none()
+}

@@ -1,0 +1,607 @@
+namespace enlace_blood
+
+// Cliente Blood de Enlace (Link2Agents) — el lado VM del canal,
+// migrado desde el cliente Python por orden de Miguel (30 dic
+// 2026) dentro del primer bloque del plan Neon. Núcleo B0:
+// transporte (TCP + CONNECT por el proxy de salida + WebSocket
+// RFC 6455 a mano, el patrón de MiniWsServer), autenticación
+// por token y órdenes del catálogo en modo un-disparo (CLI).
+// La sesión concurrente de larga vida y la reanudación S2/S4
+// crecen sobre este transporte.
+//
+// Configuración por entorno, el mismo contrato que el cliente
+// Python: ENLACE_DEVICE_HOST (obligatoria), ENLACE_PORT (8787),
+// ENLACE_PROXY (si falta, se deriva de HTTPS_PROXY con el
+// puerto 3130, como client.py), ENLACE_STATE_DIR y
+// ENLACE_CLIENT_TOKEN_FILE. Las credenciales jamás se imprimen.
+//
+// Arreglos de la crítica fresca de la PR #41 integrados: ids de
+// orden únicos por invocación (H-1), parseo de proxy con la
+// semántica de urlparse y percent-decodificación (M-1),
+// reensamblado de mensajes fragmentados (M-2), plazos en todas
+// las lecturas y tope de 4 MiB por mensaje (M-3), y los LOW
+// L-1…L-6.
+
+const B64: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+const HEX: str = "0123456789abcdef"
+const WS_GUID: str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+/// Tope de un mensaje WebSocket completo: paridad con el
+/// max_size de 4 MiB del cliente Python (M-3).
+const MAX_MESSAGE_BYTES: u64 = 4 * 1024 * 1024
+const CONNECT_TIMEOUT_MS: u64 = 10_000
+const ORDER_TIMEOUT_MS: u64 = 30_000
+
+fn b64_encode(data: [u8]) -> str {
+    let out = ""
+    let n = data.len()
+    let i: u64 = 0
+    while i < n {
+        let b0 = data[i].to_u64()
+        let b1 = if i + 1 < n { data[i + 1].to_u64() } else { 0 }
+        let b2 = if i + 2 < n { data[i + 2].to_u64() } else { 0 }
+        out.push_byte(B64.byte((b0 >> 2) & 63))
+        out.push_byte(B64.byte(((b0 & 3) << 4) | (b1 >> 4)))
+        if i + 1 < n { out.push_byte(B64.byte(((b1 & 15) << 2) | (b2 >> 6))) } else { out.push_byte('=') }
+        if i + 2 < n { out.push_byte(B64.byte(b2 & 63)) } else { out.push_byte('=') }
+        i = i + 3
+    }
+    out
+}
+
+fn hex_encode(data: [u8]) -> str {
+    let out = ""
+    for i in 0..data.len() {
+        let b = data[i].to_u64()
+        out.push_byte(HEX.byte(b >> 4))
+        out.push_byte(HEX.byte(b & 15))
+    }
+    out
+}
+
+/// Bytes aleatorios del sistema; si /dev/urandom no se puede
+/// leer, mezcla de nanosegundos y un contador (degradado pero
+/// nunca constante: los ids no deben repetirse entre
+/// invocaciones, H-1).
+fn random_bytes(n: u64, contador: u64) -> Vec<u8> needs { std.sys.Random } {
+    // Ojo: /dev/urandom NO se puede leer con Fs.read (es un
+    // flujo infinito: leer hasta EOF no termina nunca); la
+    // fuente acotada es std.sys.Random.
+    let data = try { std.sys.Random.bytes(n)? } catch { _ => Vec.new<u8>() }
+    if data.len() >= n {
+        return data.slice(0, n)
+    }
+    let out = Vec.new<u8>()
+    let semilla = std.perf.now_ns() ^ (contador * 0x9E3779B97F4A7C15)
+    let x = semilla
+    for i in 0..n {
+        x = x * 6364136223846793005 + 1442695040888963407
+        out.push(((x >> 33) & 255).to_u8())
+    }
+    out
+}
+
+fn hex_val(b: u8) -> u64 {
+    if b >= '0' && b <= '9' { (b - '0').to_u64() }
+    else if b >= 'a' && b <= 'f' { (b - 'a' + 10).to_u64() }
+    else if b >= 'A' && b <= 'F' { (b - 'A' + 10).to_u64() }
+    else { 256 }
+}
+
+/// Percent-decodificación (%XX → byte), la semántica de
+/// urllib.parse.unquote que aplica el cliente Python (M-1).
+fn percent_decode(text: str) -> Vec<u8> {
+    let src = std.bytes.of_str(text)
+    let out = Vec.new<u8>()
+    let i: u64 = 0
+    while i < src.len() {
+        if src[i] == '%' && i + 2 < src.len() {
+            let hi = hex_val(src[i + 1])
+            let lo = hex_val(src[i + 2])
+            if hi < 256 && lo < 256 {
+                out.push(((hi << 4) | lo).to_u8())
+                i = i + 3
+                continue
+            }
+        }
+        out.push(src[i])
+        i = i + 1
+    }
+    out
+}
+
+/// Última posición de un byte ASCII en el texto (la URL se
+/// trocea por bytes: @, : y / son ASCII y no aparecen dentro
+/// de un carácter UTF-8 multibyte).
+fn last_byte(text: str, b: u8) -> Option<u64> {
+    let i = text.len()
+    while i > 0 {
+        i = i - 1
+        if text.byte(i) == b { return .Some(i) }
+    }
+    .None
+}
+
+/// Primera posición de un byte ASCII en el texto.
+fn first_byte(text: str, b: u8) -> Option<u64> {
+    for i in 0..text.len() {
+        if text.byte(i) == b { return .Some(i) }
+    }
+    .None
+}
+
+pub struct ProxyParts {
+    host: str,
+    port: u64,
+    /// base64 de «usuario:clave» ya decodificados; "" si la URL
+    /// no trae credenciales (entonces no se envía la cabecera).
+    auth64: str,
+}
+
+/// Trocea una URL de proxy con la semántica de urlparse (M-1):
+/// esquema http/https opcional, userinfo separado por la
+/// ÚLTIMA @, usuario/clave por la primera :, ambos
+/// percent-decodificados, una / final opcional y puerto
+/// obligatorio numérico. .None = URL no utilizable.
+pub fn parse_proxy(url: str) -> Option<ProxyParts> {
+    let resto = url
+    if resto.starts_with("http://") {
+        resto = resto[7..resto.len()]
+    } else if resto.starts_with("https://") {
+        resto = resto[8..resto.len()]
+    } else if resto.contains("://") {
+        return .None
+    }
+    if resto.ends_with("/") {
+        resto = resto[0..resto.len() - 1]
+    }
+    let auth64 = ""
+    let autoridad = resto
+    // La última @ separa el userinfo de la autoridad.
+    let arroba = last_byte(resto, '@')
+    if arroba.is_some() {
+        let at = arroba ?? 0
+        let userinfo = resto[0..at]
+        autoridad = resto[at + 1..resto.len()]
+        let dp = first_byte(userinfo, ':')
+        let usuario = if dp.is_some() { userinfo[0..(dp ?? 0)] } else { userinfo }
+        let clave = if dp.is_some() { userinfo[(dp ?? 0) + 1..userinfo.len()] } else { "" }
+        let cred = percent_decode(usuario)
+        cred.push(58) // ':'
+        for b in percent_decode(clave) { cred.push(b) }
+        auth64 = b64_encode(cred.view_of())
+    }
+    // El puerto cuelga de la última : de la autoridad.
+    let dp2 = last_byte(autoridad, ':')
+    if dp2.is_none() { return .None }
+    let p = dp2 ?? 0
+    let host = autoridad[0..p]
+    let puerto = std.num.parse_u64(autoridad[p + 1..autoridad.len()]) ?? 0
+    if host.is_empty() || puerto == 0 { return .None }
+    .Some(ProxyParts { host: host.clone(), port: puerto, auth64: auth64 })
+}
+
+/// Derivación del proxy cuando ENLACE_PROXY no está fijado: la
+/// de client.py — HTTPS_PROXY con el puerto sustituido por el
+/// 3130 de la tailnet (L-1).
+fn derive_proxy() -> Option<ProxyParts> needs { std.sys.Env } {
+    let https = std.sys.Env.var("HTTPS_PROXY") ?? (std.sys.Env.var("https_proxy") ?? "")
+    if https.is_empty() { return .None }
+    let partes = parse_proxy(https) ?? return .None
+    .Some(ProxyParts { host: partes.host.clone(), port: 3130, auth64: partes.auth64.clone() })
+}
+
+/// IPv4 literal estricta (4 octetos numéricos 0–255).
+fn parse_ipv4_strict(host: str) -> Option<u32> {
+    let partes = host.split(".")
+    if partes.len() != 4 { return .None }
+    let bits: u64 = 0
+    for parte in partes {
+        if parte.is_empty() || parte.len() > 3 { return .None }
+        let n = std.num.parse_u64(parte) ?? 999
+        if n > 255 { return .None }
+        bits = (bits << 8) | n
+    }
+    .Some(bits.to_u32())
+}
+
+/// Resuelve un host: literal IPv4, o una línea de /etc/hosts
+/// cuya primera columna sea una IPv4 y que nombre el host como
+/// campo entero (sin recursión y saltando comentarios; la
+/// versión ingenua por subcadenas se llamaba a sí misma sin
+/// fin con la línea de comentario del proxy, cazado en la
+/// verificación de la crítica de la PR #41). Sin nada, .None y
+/// el llamante nombra el host en el error (L-4).
+fn resolve_ipv4(host: str) -> Option<u32> needs { std.sys.Fs } {
+    let literal = parse_ipv4_strict(host)
+    if literal.is_some() { return literal }
+    let hosts = std.sys.Fs.read_text("/etc/hosts") ?? ""
+    for line in hosts.lines() {
+        let limpia = line.trim()
+        if limpia.starts_with("#") || limpia.is_empty() { continue }
+        let campos = limpia.split(" ")
+        if campos.len() < 2 { continue }
+        let ip = parse_ipv4_strict(campos[0])
+        if ip.is_none() { continue }
+        for campo in campos {
+            if campo == host { return ip }
+        }
+    }
+    .None
+}
+
+/// Escape mínimo para interpolar valores en tramas JSON
+/// (comillas y barra invertida), L-2.
+fn json_escape(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '"' { out.push("\\\"") }
+        else if b == '\\' { out.push("\\\\") }
+        else { out.push_byte(b) }
+    }
+    out
+}
+
+/// El alfabeto de las ops del catálogo: [a-z_] (L-2).
+fn op_valida(op: str) -> bool {
+    if op.is_empty() { return false }
+    for i in 0..op.len() {
+        let b = op.byte(i)
+        if !((b >= 'a' && b <= 'z') || b == '_') { return false }
+    }
+    true
+}
+
+pub struct Config {
+    device_host: str,
+    device_port: u64,
+    proxy: Option<ProxyParts>,
+    token: str,
+}
+
+fn load_config() -> Option<Config> needs { std.sys.Env, std.sys.Fs } {
+    let host = std.sys.Env.var("ENLACE_DEVICE_HOST") ?? ""
+    if host.is_empty() { return .None }
+    let port = std.num.parse_u64(std.sys.Env.var("ENLACE_PORT") ?? "8787") ?? 8787
+    let home = std.sys.Env.var("HOME") ?? "/home/hatch"
+    let state_dir = std.sys.Env.var("ENLACE_STATE_DIR") ?? "$home/.local/share/enlace-server"
+    let token_file = std.sys.Env.var("ENLACE_CLIENT_TOKEN_FILE") ?? "$state_dir/client-token"
+    let token = (std.sys.Fs.read_text(token_file) ?? "").trim()
+    if token.is_empty() { return .None }
+    let proxy_env = std.sys.Env.var("ENLACE_PROXY") ?? ""
+    let proxy = if !proxy_env.is_empty() { parse_proxy(proxy_env) } else { derive_proxy() }
+    if !proxy_env.is_empty() && proxy.is_none() { return .None }
+    .Some(Config { device_host: host.clone(), device_port: port, proxy: proxy, token: token.clone() })
+}
+
+/// Conexión viva: el socket, su poller de plazos y el contador
+/// de máscaras. Todas las lecturas pasan por Poll con deadline
+/// (M-3): ningún par que calla cuelga el CLI.
+pub struct Conn {
+    fd: std.os.Fd,
+    poller: std.sys.Poller,
+    events: Vec<std.sys.PollEvent>,
+    mascara: u64,
+}
+
+fn espera_legible(mut c: Conn, timeout_ms: u64) -> bool needs { std.sys.Poll } {
+    c.events.clear()
+    let _ = try { std.sys.Poll.wait(mut c.poller, mut c.events, .Some(timeout_ms * 1_000_000))? } catch { _ => 0 }
+    c.events.len() > 0
+}
+
+fn read_exact_dl(mut c: Conn, mut buf: std.bytes.Bytes, total: u64, deadline_ns: u64) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let got: u64 = 0
+    while got < total {
+        let ahora = std.perf.now_ns()
+        if ahora >= deadline_ns { return false }
+        let restante_ms = (deadline_ns - ahora) / 1_000_000 + 1
+        if !espera_legible(mut c, restante_ms) { return false }
+        let n = try { std.sys.Net.recv_upto(c.fd, mut buf, total - got)? } catch { _ => 0 }
+        if n == 0 { return false }
+        got = got + n
+    }
+    true
+}
+
+/// Lee cabeceras HTTP hasta el doble CRLF con deadline. Los
+/// bytes que lleguen tras las cabeceras se descartan: en este
+/// flujo (200 del CONNECT y 101) el otro lado no puede enviar
+/// nada antes de que el cliente hable.
+fn read_headers_dl(mut c: Conn, deadline_ns: u64) -> str needs { std.sys.Net, std.sys.Poll } {
+    let buf = std.bytes.Bytes.with_capacity(4096)
+    while !(buf.to_str() ?? "").contains("\r\n\r\n") {
+        let ahora = std.perf.now_ns()
+        if ahora >= deadline_ns { break }
+        let restante_ms = (deadline_ns - ahora) / 1_000_000 + 1
+        if !espera_legible(mut c, restante_ms) { break }
+        let n = try { std.sys.Net.recv_upto(c.fd, mut buf, 4096)? } catch { _ => 0 }
+        if n == 0 { break }
+        if buf.len() > 16384 { break }
+    }
+    buf.to_str() ?? ""
+}
+
+fn send_all(c: Conn, text: str) -> bool needs { std.sys.Net } {
+    try { std.sys.Net.send(c.fd, text)?; true } catch { _ => false }
+}
+
+fn send_bytes_all(c: Conn, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let total = frame.len()
+    let sent: u64 = loop (at: u64 = 0) {
+        if at >= total { break at }
+        let n = try { std.sys.Net.send_from(c.fd, frame, at)? } catch { _ => 0 }
+        if n == 0 { break at }
+        continue(at + n)
+    }
+    sent >= total
+}
+
+/// Trama de cliente enmascarada (RFC 6455 §5.3).
+fn ws_send(mut c: Conn, opcode: u8, payload: [u8]) -> bool needs { std.sys.Net } {
+    c.mascara = c.mascara + 1
+    let contador = c.mascara
+    let mask: [u8; 4] = [
+        (contador & 255).to_u8(),
+        ((contador >> 8) & 255).to_u8(),
+        0x5A,
+        ((contador >> 16) & 255).to_u8(),
+    ]
+    let frame = std.bytes.Bytes.with_capacity(payload.len() + 14)
+    frame.push_byte(0x80 | opcode)
+    let n = payload.len()
+    if n < 126 {
+        frame.push_byte((0x80 | n).to_u8())
+    } else if n <= 65535 {
+        frame.push_byte(0x80 | 126)
+        frame.push_byte(((n >> 8) & 255).to_u8())
+        frame.push_byte((n & 255).to_u8())
+    } else {
+        frame.push_byte(0x80 | 127)
+        for k in 0..8 { frame.push_byte(((n >> ((7 - k) * 8)) & 255).to_u8()) }
+    }
+    for k in 0..4 { frame.push_byte(mask[k]) }
+    for i in 0..n { frame.push_byte(payload[i] ^ mask[i % 4]) }
+    send_bytes_all(c, frame)
+}
+
+struct RawFrame {
+    fin: bool,
+    opcode: u64,
+    payload: std.bytes.Bytes,
+}
+
+/// Lee UNA trama. Longitud declarada mayor que el tope →
+/// .None (M-3): ni se intenta leer ni reservar.
+fn read_frame(mut c: Conn, deadline_ns: u64) -> Option<RawFrame> needs { std.sys.Net, std.sys.Poll } {
+    let head = std.bytes.Bytes.with_capacity(2)
+    if !read_exact_dl(mut c, mut head, 2, deadline_ns) { return .None }
+    let fin = (head.byte(0) & 128) != 0
+    let opcode = (head.byte(0) & 15).to_u64()
+    let len0: u64 = head.byte(1).to_u64() & 127
+    let len: u64 = if len0 == 126 {
+        let ext = std.bytes.Bytes.with_capacity(2)
+        if !read_exact_dl(mut c, mut ext, 2, deadline_ns) { return .None }
+        (ext.byte(0).to_u64() << 8) | ext.byte(1).to_u64()
+    } else if len0 == 127 {
+        let ext = std.bytes.Bytes.with_capacity(8)
+        if !read_exact_dl(mut c, mut ext, 8, deadline_ns) { return .None }
+        let v: u64 = 0
+        for k in 0..8 { v = (v << 8) | ext.byte(k).to_u64() }
+        v
+    } else {
+        len0
+    }
+    if len > MAX_MESSAGE_BYTES { return .None }
+    let body = std.bytes.Bytes.with_capacity(len)
+    if len > 0 && !read_exact_dl(mut c, mut body, len, deadline_ns) { return .None }
+    .Some(RawFrame { fin: fin, opcode: opcode, payload: body })
+}
+
+/// Lee un MENSAJE completo: reensambla fragmentos (FIN=0 +
+/// continuaciones, M-2) y responde los pings del servidor en
+/// línea. .None = cierre, error o plazo agotado.
+fn ws_recv_msg(mut c: Conn, deadline_ns: u64) -> Option<(u64, std.bytes.Bytes)> needs { std.sys.Net, std.sys.Poll } {
+    let acc = std.bytes.Bytes.with_capacity(1024)
+    let acc_op: u64 = 0
+    let started = false
+    while true {
+        let f = read_frame(mut c, deadline_ns) ?? return .None
+        if f.opcode == 8 { return .None }
+        if f.opcode == 9 {
+            let _ = ws_send(mut c, 10, f.payload.view_of())
+            continue
+        }
+        if f.opcode == 10 { continue }
+        if !started {
+            if f.opcode == 0 { return .None }
+            acc_op = f.opcode
+            started = true
+        } else if f.opcode != 0 {
+            return .None
+        }
+        acc.push_bytes(f.payload.view_of())
+        if acc.len() > MAX_MESSAGE_BYTES { return .None }
+        if f.fin { return .Some((acc_op, acc)) }
+    }
+    .None
+}
+
+fn sha1_b64(texto: str) -> str {
+    let h = std.crypto.Sha1.new()
+    h.update(std.bytes.of_str(texto))
+    let digest = std.crypto.Sha1.finish(mut h)
+    b64_encode(digest)
+}
+
+/// Abre el túnel y el WebSocket contra el teléfono y autentica.
+/// .None con el motivo ya contado en stderr.
+fn connect(cfg: Config) -> Option<Conn> needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Stdio, std.sys.Random } {
+    let plazo = std.perf.now_ns() + CONNECT_TIMEOUT_MS * 1_000_000
+    let via_proxy = cfg.proxy.is_some()
+    let proxy = cfg.proxy ?? ProxyParts { host: "", port: 0, auth64: "" }
+    let destino_host = if via_proxy { proxy.host.clone() } else { cfg.device_host.clone() }
+    let destino_port = if via_proxy { proxy.port } else { cfg.device_port }
+    let ip = resolve_ipv4(destino_host) ?? {
+        std.sys.Stdio.eprintln("enlace-blood: no resuelvo $destino_host")
+        return .None
+    }
+    let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(ip), destino_port.to_u16())
+    let fd = try { std.sys.Net.connect(addr, .None)? } catch { e => {
+        std.sys.Stdio.eprintln("enlace-blood: connect falló: ${e}")
+        return .None
+    } }
+    let poller = try { std.sys.Poll.open()? } catch { _ => {
+        std.sys.Stdio.eprintln("enlace-blood: no pude abrir el poller de plazos")
+        std.sys.Net.close_quiet(move fd)
+        return .None
+    } }
+    let registrado = try {
+        std.sys.Poll.register(mut poller, fd.borrow().raw_fd(), std.sys.Token { raw: 1u64 }, std.sys.Interest.of(.Readable))?
+        true
+    } catch { _ => false }
+    if !registrado {
+        std.sys.Stdio.eprintln("enlace-blood: no pude registrar el socket en el poller")
+        let _ = try { std.sys.Poll.close(mut poller)? } catch { _ => () }
+        std.sys.Net.close_quiet(move fd)
+        return .None
+    }
+    let conn = Conn { fd: fd, poller: poller, events: Vec.new<std.sys.PollEvent>(), mascara: 0 }
+    if via_proxy {
+        let auth_line = if proxy.auth64.is_empty() { "" } else { "Proxy-Authorization: Basic ${proxy.auth64.clone()}\r\n" }
+        let req = "CONNECT ${cfg.device_host}:${cfg.device_port} HTTP/1.1\r\nHost: ${cfg.device_host}:${cfg.device_port}\r\n$auth_line\r\n"
+        if !send_all(conn, req) {
+            std.sys.Stdio.eprintln("enlace-blood: no pude enviar el CONNECT")
+            close_conn(move conn)
+            return .None
+        }
+        let resp = read_headers_dl(mut conn, plazo)
+        if !resp.starts_with("HTTP/1.1 200") {
+            std.sys.Stdio.eprintln("enlace-blood: CONNECT no aceptado")
+            close_conn(move conn)
+            return .None
+        }
+    }
+    let clave = b64_encode(random_bytes(16, 3).view_of())
+    let upgrade = "GET /enlace HTTP/1.1\r\nHost: ${cfg.device_host}:${cfg.device_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $clave\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    if !send_all(conn, upgrade) {
+        std.sys.Stdio.eprintln("enlace-blood: no pude enviar el upgrade")
+        close_conn(move conn)
+        return .None
+    }
+    let uresp = read_headers_dl(mut conn, plazo)
+    if !uresp.starts_with("HTTP/1.1 101") {
+        std.sys.Stdio.eprintln("enlace-blood: upgrade WebSocket no aceptado")
+        close_conn(move conn)
+        return .None
+    }
+    // Validación del accept (L-6): sha1(clave + GUID) en base64.
+    let esperado = sha1_b64("$clave$WS_GUID")
+    let marca = "Sec-WebSocket-Accept:"
+    let pos = uresp.find(marca) ?? uresp.len()
+    let accept_ok = if pos < uresp.len() {
+        let desde = pos + marca.len()
+        let resto = uresp[desde..uresp.len()]
+        let fin = resto.find("\r") ?? resto.len()
+        resto[0..fin].trim() == esperado
+    } else { false }
+    if !accept_ok {
+        std.sys.Stdio.eprintln("enlace-blood: Sec-WebSocket-Accept no valida")
+        close_conn(move conn)
+        return .None
+    }
+    let auth = "{\"type\":\"auth\",\"token\":\"${json_escape(cfg.token)}\",\"client\":\"Agent VM\",\"clientVersion\":\"0.1.0\"}"
+    if !ws_send(mut conn, 1, std.bytes.of_str(auth)) {
+        std.sys.Stdio.eprintln("enlace-blood: no pude enviar auth")
+        close_conn(move conn)
+        return .None
+    }
+    .Some(conn)
+}
+
+fn close_conn(move c: Conn) needs { std.sys.Net, std.sys.Poll } {
+    let _ = try { std.sys.Poll.close(mut c.poller)? } catch { _ => () }
+    std.sys.Net.close_quiet(move c.fd)
+}
+
+@derive(std.Json)
+pub struct ResultFrame {
+    type: str = "",
+    id: str = "",
+    ok: bool = false,
+    deduped: bool = false,
+}
+
+/// Envía una orden y espera su resultado, reconociéndolo por
+/// parseo (type e id exactos, L-3) y dentro del plazo de la
+/// orden (M-3). Devuelve el JSON crudo del resultado, o "".
+fn order(mut c: Conn, id: str, cmd: str, op: str, args_json: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    let orden = "{\"type\":\"order\",\"id\":\"${json_escape(id)}\",\"cmd\":\"${json_escape(cmd)}\",\"op\":\"${json_escape(op)}\",\"args\":$args_json}"
+    if !ws_send(mut c, 1, std.bytes.of_str(orden)) { return "" }
+    let plazo = std.perf.now_ns() + ORDER_TIMEOUT_MS * 1_000_000
+    while std.perf.now_ns() < plazo {
+        let msg = ws_recv_msg(mut c, plazo) ?? return ""
+        if msg.0 != 1 { continue }
+        let texto = msg.1.to_str() ?? ""
+        let decoded = try { std.json.decode<ResultFrame>(texto)? } catch { _ => ResultFrame {} }
+        if decoded.type == "result" && decoded.id == id {
+            if decoded.deduped {
+                std.sys.Stdio.eprintln("enlace-blood: ojo — resultado repetido del registro (deduped); la orden no se ha ejecutado en esta invocación")
+            }
+            return texto
+        }
+    }
+    ""
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.sys.Host } {
+        try { run()? } catch { _ => 1 }
+    }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
+    let args = std.os.args()
+    // args[0] es el primer argumento real (la CLI de Blood no
+    // incluye el nombre del programa en os.args()).
+    let comando = if args.len() > 0 { args[0] } else { "" }
+    let cfg = load_config() ?? {
+        std.sys.Stdio.eprintln("enlace-blood: falta configuración (ENLACE_DEVICE_HOST / token / proxy válido)")
+        return 1
+    }
+    // Ids únicos por invocación y distintos entre sí (H-1): el
+    // cmd es la clave de deduplicación del protocolo y uno fijo
+    // haría que la app devolviera el resultado registrado de
+    // otra operación sin ejecutar la pedida.
+    let id = hex_encode(random_bytes(16, 1).view_of())
+    let cmd = hex_encode(random_bytes(16, 2).view_of())
+    if comando == "order" && args.len() >= 2 && !op_valida(args[1]) {
+        std.sys.Stdio.eprintln("enlace-blood: op fuera del alfabeto del catálogo [a-z_]: ${args[1]}")
+        return 1
+    }
+    let conn0 = connect(cfg) ?? return 1
+    let conn = conn0
+    defer close_conn(move conn)
+    if comando == "ping" {
+        let r = order(mut conn, id, cmd, "ping", "{}")
+        if r.is_empty() {
+            std.sys.Stdio.eprintln("enlace-blood: sin resultado para ping")
+            return 1
+        }
+        std.sys.Stdio.write_out("$r\n")?
+        0
+    } else if comando == "order" && args.len() >= 2 {
+        let op = args[1]
+        let args_json = if args.len() >= 3 { args[2] } else { "{}" }
+        let r = order(mut conn, id, cmd, op, args_json)
+        if r.is_empty() {
+            std.sys.Stdio.eprintln("enlace-blood: sin resultado para $op")
+            return 1
+        }
+        std.sys.Stdio.write_out("$r\n")?
+        0
+    } else {
+        std.sys.Stdio.eprintln("uso: enlace-blood ping | enlace-blood order <op> [args-json]")
+        1
+    }
+}

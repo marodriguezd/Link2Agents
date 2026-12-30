@@ -1,0 +1,5 @@
+Package {
+    name: "enlace-blood"
+    version: "0.1.0"
+    entry: "enlace_blood.main"
+}
